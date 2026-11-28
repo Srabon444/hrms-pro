@@ -5,7 +5,7 @@ const PHONE = { width: 390, height: 844 };
 const fits = async (page: Page) =>
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(PHONE.width);
 
-test('the owner turns on chat, messages a colleague and opens a channel they join, on a phone', async ({
+test('the owner turns on chat, messages a colleague, opens a channel they join and sees replies live, on a phone', async ({
 	browser,
 	request
 }) => {
@@ -37,6 +37,7 @@ test('the owner turns on chat, messages a colleague and opens a channel they joi
 	await own.getByRole('button', { name: 'Open' }).click();
 	await own.waitForURL(new RegExp(`${t}/chat/[0-9a-f-]{36}$`));
 	await ready(own);
+	const dm = new URL(own.url()).pathname;
 	await own.getByRole('textbox', { name: 'Message' }).fill('Welcome aboard!');
 	await own.getByRole('button', { name: 'Send' }).click();
 	await expect(own.getByTestId('chat-message')).toContainText('Welcome aboard!');
@@ -75,4 +76,19 @@ test('the owner turns on chat, messages a colleague and opens a channel they joi
 	await ela.getByRole('button', { name: 'Join channel' }).click();
 	await expect(ela.getByRole('textbox', { name: 'Message' })).toBeVisible();
 	await fits(ela);
+
+	const stream = own.waitForResponse((r) => r.url().endsWith('/chat/stream'));
+	await own.goto(dm);
+	await ready(own);
+	const live = await stream;
+	expect(live.headers()['content-type']).toContain('text/event-stream');
+	expect(live.headers()['cache-control']).toBe('no-store');
+	await own.getByRole('textbox', { name: 'Message' }).fill('half typed');
+	await ela.goto(dm);
+	await ready(ela);
+	await ela.getByRole('textbox', { name: 'Message' }).fill('Are you there?');
+	await ela.getByRole('button', { name: 'Send' }).click();
+	await expect(own.getByTestId('chat-message').filter({ hasText: 'Are you there?' })).toBeVisible();
+	await expect(own.getByRole('textbox', { name: 'Message' })).toHaveValue('half typed');
+	await fits(own);
 });

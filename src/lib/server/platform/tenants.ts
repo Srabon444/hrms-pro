@@ -15,6 +15,7 @@ import {
 } from '../db/schema';
 import { AppError } from '../errors';
 import { createInvitation, invitationMail } from '../invitations';
+import { closeStreams } from '../live-bus';
 import { seedLeaveTypes } from '../leave-types';
 import { sendMail } from '../mail';
 import { seedPayComponents } from '../salaries';
@@ -131,6 +132,7 @@ export async function setTenantStatus(tenantId: string, status: 'active' | 'susp
 	await authPool()
 		.db.insert(platformAudit)
 		.values({ actorUserId, action: `tenant.${status}`, target: tenantId });
+	if (status === 'suspended') await closeStreams('tenant', [tenantId]);
 }
 
 export async function setTenantAi(tenantId: string, on: boolean, actorUserId: string) {

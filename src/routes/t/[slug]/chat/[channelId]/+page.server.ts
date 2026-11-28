@@ -1,4 +1,5 @@
 import { error, redirect } from '@sveltejs/kit';
+import { CHAT_LIVE } from '#lib/chat-live.ts';
 import {
 	addMembers,
 	channelPage,
@@ -14,7 +15,8 @@ import { actionError } from '#lib/server/http/forms.ts';
 import { requireModule } from '#lib/server/modules.ts';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals, params, url }) => {
+export const load: PageServerLoad = async ({ locals, params, url, depends }) => {
+	depends(CHAT_LIVE);
 	const m = await requireModule(locals, 'chat');
 	try {
 		return await channelPage(m, params.channelId, url.searchParams.get('before'));

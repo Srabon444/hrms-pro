@@ -1,9 +1,12 @@
 <script lang="ts">
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
+	import { liveChat } from '#lib/chat-live.ts';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
+	const slug = $derived(data.tenant.slug);
+	$effect(() => liveChat(slug, () => true));
 	const base = $derived(`/t/${data.tenant.slug}/chat`);
 	const TABS = [
 		['all', 'All'],

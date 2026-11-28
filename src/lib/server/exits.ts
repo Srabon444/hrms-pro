@@ -20,6 +20,7 @@ import {
 import { lockEmployee, text } from './employees';
 import { AppError } from './errors';
 import { tenantToday } from './lifecycle';
+import { closeStreams } from './live-bus';
 import { log } from './log';
 import { notify, sendAll } from './notifications';
 import { userCtx, type Access, type requireMember } from './rbac/access';
@@ -134,6 +135,7 @@ async function completeExit(
 			})
 			.where(eq(memberships.id, membership.id));
 		await tx.delete(membershipRoles).where(eq(membershipRoles.membershipId, membership.id));
+		await closeStreams('membership', [membership.id]);
 	}
 
 	const notes = [
@@ -331,6 +333,7 @@ export async function runTenantLifecycle(tenant: { id: string; slug: string }) {
 			.where(and(eq(memberships.status, 'ex_employee'), lte(memberships.exAccessUntil, now())))
 			.returning({ id: memberships.id });
 		const gone = expired.map((m) => m.id);
+		await closeStreams('membership', gone);
 		await forgetLeavers(tx, gone);
 		await forgetKudos(tx, gone);
 		await forgetCommenters(tx, gone);

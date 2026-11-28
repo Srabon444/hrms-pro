@@ -92,10 +92,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 	response.headers.set('x-request-id', event.locals.requestId);
 	if (event.url.protocol === 'https:')
 		response.headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
-	httpDuration.observe(
-		{ method: event.request.method, route: event.route.id ?? 'unmatched', status: String(response.status) },
-		(performance.now() - started) / 1000
-	);
+	if (event.route.id !== '/t/[slug]/chat/stream')
+		httpDuration.observe(
+			{ method: event.request.method, route: event.route.id ?? 'unmatched', status: String(response.status) },
+			(performance.now() - started) / 1000
+		);
 	return response;
 };
 

@@ -12,8 +12,10 @@ import {
 	forgetChatters,
 	joinChannel,
 	leaveChannel,
+	missedChannels,
 	openDirect,
 	reportMessage,
+	seatedChannels,
 	sendMessage,
 	setMuted,
 	syncTenantChat
@@ -428,5 +430,27 @@ describe('chat', () => {
 		>`select count(*)::int as n from chat_members where tenant_id = ${big.id}`;
 		expect(n).toBe(13200);
 		expect(elapsed).toBeLessThan(30_000);
+		const ids = (await sql()<{ id: string }[]>`select id from memberships where tenant_id = ${big.id}`).map(
+			(r) => r.id
+		);
+		const seatsFrom = Date.now();
+		const seated = await withTenant(sys(big), (tx) => seatedChannels(tx, ids));
+		expect(seated.size).toBe(13200);
+		expect(Date.now() - seatsFrom).toBeLessThan(5_000);
+		await sql()`insert into chat_messages (tenant_id, channel_id, body, created_at)
+			select ${big.id}, c.id, 'bulk', now() - (n % 72000) * interval '1 second'
+			from chat_channels c, generate_series(1, 7500) n where c.tenant_id = ${big.id} and c.kind = 'department'`;
+		const since = new Date(Date.now() - 86_400_000);
+		const replayFrom = Date.now();
+		const replayed = await withTenant(sys(big), (tx) =>
+			ids
+				.slice(0, 20)
+				.reduce<Promise<number[]>>(
+					(prior, mid) => prior.then(async (out) => [...out, (await missedChannels(tx, mid, since)).length]),
+					Promise.resolve([])
+				)
+		);
+		expect(replayed).toEqual(Array(20).fill(1));
+		expect(Date.now() - replayFrom).toBeLessThan(1_000);
 	}, 90_000);
 });

@@ -1,10 +1,12 @@
 import { redirect } from '@sveltejs/kit';
+import { CHAT_LIVE } from '#lib/chat-live.ts';
 import { chatHome, createChannel, openDirect } from '#lib/server/chat.ts';
 import { employeeActionError as failed, formFields } from '#lib/server/http/employee-form.ts';
 import { requireModule } from '#lib/server/modules.ts';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals, url }) => {
+export const load: PageServerLoad = async ({ locals, url, depends }) => {
+	depends(CHAT_LIVE);
 	const m = await requireModule(locals, 'chat');
 	return chatHome(m, url.searchParams.get('tab'));
 };

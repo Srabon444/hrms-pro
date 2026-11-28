@@ -9,6 +9,7 @@ import { authPool } from '../db';
 import { membershipRoles, memberships, roles, ssoDomains, users } from '../db/schema';
 import { AppError } from '../errors';
 import { advisoryLock, LOCK } from '../locks';
+import { closeStreams } from '../live-bus';
 import { log } from '../log';
 import { addMember } from '../platform/tenants';
 import { hitOrLocal, overLimit } from '../ratelimit';
@@ -236,6 +237,7 @@ async function setActive(ctx: Ctx, id: string, want: boolean | undefined) {
 			if (m.status === 'active') {
 				await tx.update(memberships).set({ status: 'disabled', disabledBy: 'scim' }).where(eq(memberships.id, id));
 				await revokeInvitesBy(tx, id);
+				await closeStreams('membership', [id]);
 				await auditEvent(tx, sys, 'memberships', id, 'scim.deactivate');
 			}
 			return { row: await one(tx, id), userId: m.userId };
