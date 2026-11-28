@@ -7,11 +7,13 @@ import type { Permission } from '../rbac/permissions';
 import { canRunAnnouncements, liveFor } from './announcements';
 import { singleAdmin } from './approval-chain';
 import { visibleAssets } from './assets';
+import { memberChannels } from './chat';
 import { containsPattern, likeEscape } from './db/like';
 import {
 	announcements,
 	assets,
 	candidates,
+	chatMessages,
 	courses,
 	employeeDocuments,
 	employees,
@@ -55,7 +57,8 @@ export const SEARCH_KINDS = [
 	'opening',
 	'candidate',
 	'payroll',
-	'course'
+	'course',
+	'message'
 ] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
 export type SearchHit = { kind: SearchKind; id: string; title: string; sub: string | null; href: string };
@@ -501,6 +504,31 @@ const PROVIDERS: Provider[] = [
 				title: r.title,
 				sub: r.status,
 				href: `learning/${r.id}`
+			}));
+		}
+	},
+	{
+		kind: 'message',
+		allowed: ({ active }) => active,
+		async find({ tx, access, match }) {
+			if (!moduleOn(await moduleOverrides(tx), 'chat')) return [];
+			const rows = await tx
+				.select({
+					id: chatMessages.id,
+					channelId: chatMessages.channelId,
+					body: chatMessages.body,
+					at: chatMessages.createdAt
+				})
+				.from(chatMessages)
+				.where(and(memberChannels(access), match(chatMessages.body)))
+				.orderBy(desc(chatMessages.createdAt))
+				.limit(PER_KIND);
+			return rows.map((r) => ({
+				kind: 'message',
+				id: r.id,
+				title: r.body.length > 80 ? `${r.body.slice(0, 79)}…` : r.body,
+				sub: r.at.toISOString().slice(0, 10),
+				href: `chat/${r.channelId}`
 			}));
 		}
 	}

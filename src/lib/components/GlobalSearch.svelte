@@ -22,7 +22,8 @@
 		opening: 'Openings',
 		candidate: 'Candidates',
 		payroll: 'Payroll',
-		course: 'Courses'
+		course: 'Courses',
+		message: 'Chat'
 	};
 	const recentKey = $derived(`hrms.recent.${userId}`);
 	const SLASH_KEY = 'hrms.search.slash';

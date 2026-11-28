@@ -166,7 +166,14 @@ beforeAll(async () => {
 	await sql()`insert into payroll_runs (tenant_id, run_type, title, period, inputs_hash, output_hash, computed_by_user_id, computed_at)
 		values (${a.id}, 'bonus', 'Zebra bonus', '2026-10', 'i', 'o', ${who.owner.m.user.userId}, now())`;
 
-	await saveModules(systemCtx(a.id), [...MODULE_IDS.filter((id) => MODULES[id].on), 'learning']);
+	await saveModules(systemCtx(a.id), [...MODULE_IDS.filter((id) => MODULES[id].on), 'learning', 'chat']);
+	const chat = await one(sql()`
+		insert into chat_channels (tenant_id, kind, name, created_by_membership_id)
+		values (${a.id}, 'public', 'Zebra crossing', ${who.owner.m.access.membershipId}) returning id`);
+	await sql()`insert into chat_members (tenant_id, channel_id, membership_id, role)
+		values (${a.id}, ${chat}, ${who.owner.m.access.membershipId}, 'admin')`;
+	await sql()`insert into chat_messages (tenant_id, channel_id, author_membership_id, body)
+		values (${a.id}, ${chat}, ${who.owner.m.access.membershipId}, 'Zebra stand-up moved to noon')`;
 	await sql()`insert into kb_articles (tenant_id, title, status) values (${a.id}, 'Zebra how-to', 'published')`;
 	await sql()`insert into courses (tenant_id, title, status) values
 		(${a.id}, 'Zebra safety', 'published'), (${a.id}, 'Zebra draft course', 'draft')`;

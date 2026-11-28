@@ -167,6 +167,15 @@ Vitest · Playwright · Docker.
   manage announcements or moderate kudos can hide and show them again, with an audit trail. When an
   ex-employee's access ends, their kudos and comments show as "Former employee" and their reactions and mentions
   are removed.
+- **Chat** (module, off by default). Direct messages, groups of up to 21 people, and public or private channels, plus
+  channels kept in step with HR data: one per department, branch and open project, and one per joining month for new
+  joiners and HR for 90 days after that month ends. People join and leave those channels as their department, branch,
+  project or access changes, and cannot leave them by hand. Public channels can be read before joining; private
+  channels and groups show history only from when someone was added. Messages hold up to 4000 characters and files,
+  mention up to 10 people in the conversation (who are notified), are limited to 30 a minute, and show in search only to
+  people who can read them. Anyone can report a message to HR, which is audited. Unread counts skip muted
+  conversations. When an ex-employee's access ends, their messages show as "Former employee". Messages appear when the
+  page is opened or refreshed; live updates come in a later release.
 - **Surveys, eNPS and suggestion box.** HR builds short surveys (1 to 5 ratings, eNPS, one choice from a list,
   written answers) for everyone, a department or a branch, opens them, sends up to two reminders to people who have
   not answered and closes them. Anonymous surveys keep no link between a person and their answers: who answered and

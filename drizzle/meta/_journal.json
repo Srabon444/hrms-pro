@@ -680,6 +680,13 @@
       "when": 1795881483313,
       "tag": "0096_salary_changes_employee_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1795883997438,
+      "tag": "0097_chat",
+      "breakpoints": true
     }
   ]
 }

@@ -413,7 +413,8 @@ export const ATTACHMENT_OWNERS = [
 	'experience',
 	'course_lesson',
 	'certification',
-	'form_submission'
+	'form_submission',
+	'chat_message'
 ] as const;
 export type AttachmentOwner = (typeof ATTACHMENT_OWNERS)[number];
 export const MAX_ATTACHMENTS = 5;
