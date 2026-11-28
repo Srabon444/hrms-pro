@@ -2,6 +2,7 @@ import type { Processor } from 'bullmq';
 import { purgeAiUsage } from './ai/service';
 import { runAttrition } from './analytics';
 import { runAttendance } from './attendance';
+import { runChat } from './chat';
 import { runLifecycle } from './exits';
 import { runLearning } from './learning';
 import { runLeaveAccrual } from './leave';
@@ -36,7 +37,8 @@ export const LIFECYCLE_STEPS: Record<string, () => Promise<unknown>> = {
 	referralRewards: runReferralRewards,
 	learning: runLearning,
 	formReminders: runFormReminders,
-	attrition: runAttrition
+	attrition: runAttrition,
+	chat: runChat
 };
 
 export const processors: Record<QueueName, Processor> = {

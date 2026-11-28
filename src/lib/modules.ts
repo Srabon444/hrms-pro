@@ -49,6 +49,13 @@ export const MODULES = {
 		on: false,
 		routes: ['skills', 'jobs']
 	},
+	chat: {
+		label: 'Chat',
+		about:
+			'Direct messages, groups and channels, with department, branch, project and new-joiner channels kept in step with HR data.',
+		on: false,
+		routes: ['chat']
+	},
 	knowledge: {
 		label: 'Knowledge base',
 		about:

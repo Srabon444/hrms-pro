@@ -29,7 +29,8 @@ export const NOTIFICATION_CATEGORIES = {
 	learning: 'Courses assigned to you and reminders before they are due',
 	signatures: 'Documents waiting for your signature and signed or declined requests',
 	forms: 'Forms to fill and their reminders',
-	tasks: 'Tasks assigned to you'
+	tasks: 'Tasks assigned to you',
+	chat: 'Mentions in chat and reported chat messages'
 } as const;
 
 export type NotificationCategory = keyof typeof NOTIFICATION_CATEGORIES;

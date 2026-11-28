@@ -5,6 +5,7 @@ import { announcementAttachments } from './announcements';
 import { assetAttachments } from './assets';
 import { attendanceAttachments } from './attendance-requests';
 import { changeAttachments } from './change-requests';
+import { chatAttachments } from './chat';
 import { checklistItemAttachments } from './checklists';
 import { auditEvent } from './audit';
 import { discardFiles } from './file-store';
@@ -43,6 +44,7 @@ const owners = (): Record<AttachmentOwner, AttachmentRules> => ({
 	candidate: candidateAttachments,
 	certification: certificationAttachments,
 	form_submission: formSubmissionAttachments,
+	chat_message: chatAttachments,
 	checklist_item: checklistItemAttachments,
 	course_lesson: lessonAttachments,
 	education: educationAttachments,
