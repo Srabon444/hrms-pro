@@ -24,6 +24,7 @@ import {
 	toggleAction
 } from '../../src/lib/server/one-on-ones';
 import { MODULE_IDS } from '../../src/lib/modules';
+import { tenantToday } from '../../src/lib/server/lifecycle';
 import { saveModules } from '../../src/lib/server/modules';
 import { createCycle, reviewView } from '../../src/lib/server/performance';
 import { addMember, seedTenant } from '../../src/lib/server/platform/tenants';
@@ -289,7 +290,7 @@ describe('feedback', () => {
 	});
 
 	it('shows period feedback in the review only when the module is on', async () => {
-		const today = new Date().toISOString().slice(0, 10);
+		const today = await inT(who.hr, tenantToday);
 		const { cycleId } = await createCycle(who.hr, { name: 'H2', periodStart: '2026-01-01', periodEnd: today });
 		const [{ id }] = await sql()<{ id: string }[]>`
 			select id from reviews where cycle_id = ${cycleId} and employee_id = ${emp.emp}`;
