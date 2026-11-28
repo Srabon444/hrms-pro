@@ -666,6 +666,20 @@
       "when": 1795875239462,
       "tag": "0094_knowledge_base",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1795878671073,
+      "tag": "0095_attrition",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1795881483313,
+      "tag": "0096_salary_changes_employee_idx",
+      "breakpoints": true
     }
   ]
 }

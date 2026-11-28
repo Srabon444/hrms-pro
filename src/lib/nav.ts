@@ -280,6 +280,7 @@ export const NAV: NavItem[] = [
 	{ href: 'payroll/reviews', label: 'Pay reviews', group: 'Finance', perm: ['comp.propose', 'comp.manage'] },
 	{ href: 'meals/bills', label: 'Meal bills', group: 'Finance', perm: 'meal.billing' },
 	{ href: 'reports', label: 'Reports', group: 'Admin', perm: REPORT_PERMS },
+	{ href: 'analytics', label: 'Retention risk', group: 'Admin', perm: 'analytics.read', module: 'analytics' },
 	{ href: 'org', label: 'Organisation', group: 'Admin', perm: 'org.manage' },
 	{
 		href: 'settings',

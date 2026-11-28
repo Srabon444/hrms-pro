@@ -63,6 +63,7 @@ insert into audit_registry (table_name, mode, plain_columns) values
 	('attendance_punches', 'excluded', '{}'),
 	('attendance_days', 'excluded', '{}'),
 	('counters', 'excluded', '{}'),
+	('attrition_scores', 'excluded', '{}'),
 	('member_secrets', 'excluded', '{}'),
 	('audit_log', 'excluded', '{}'),
 	('audit_sensitive', 'excluded', '{}'),
@@ -167,6 +168,7 @@ insert into owner_row_tables (table_name, flag) values
 	('employee_salary_lines', 'salary_all'),
 	('comp_budgets', 'salary_all'),
 	('comp_proposals', 'salary_all'),
+	('attrition_scores', 'salary_all'),
 	('employee_tax_profiles', 'payroll_all'),
 	('payslips', 'payroll_all'),
 	('payslip_lines', 'payroll_all')

@@ -14,7 +14,7 @@ import {
 import { scopeWhere } from '../rbac/scope';
 import type { ReportDef } from './types';
 
-const rate = (leavers: number, start: number, end: number) =>
+export const rate = (leavers: number, start: number, end: number) =>
 	start + end ? Math.round((leavers / ((start + end) / 2)) * 1000) / 10 : null;
 
 export const headcountReport: ReportDef = {

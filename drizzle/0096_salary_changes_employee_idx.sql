@@ -1,0 +1,1 @@
+CREATE INDEX "salary_changes_employee_idx" ON "salary_changes" USING btree ("tenant_id","employee_id","effective_from");

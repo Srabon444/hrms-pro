@@ -84,6 +84,13 @@ export const MODULES = {
 		on: false,
 		routes: ['forms']
 	},
+	analytics: {
+		label: 'Retention risk and headcount forecast',
+		about:
+			'A nightly retention risk score from tenure, pay, reviews, absence, manager changes and notice, plus a 12-month headcount forecast by department, for people who can read salaries and reviews.',
+		on: false,
+		routes: ['analytics']
+	},
 	careers: {
 		label: 'Careers page',
 		about: 'A public page listing open jobs where anyone can apply with their CV, with spam and rate limits.',

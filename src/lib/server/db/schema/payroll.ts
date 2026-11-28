@@ -62,6 +62,7 @@ export const salaryChanges = pgTable(
 	(t) => [
 		tenantKey('salary_changes', t),
 		tfk('salary_changes_employee_fk', t, t.employeeId, employees, 'restrict'),
+		index('salary_changes_employee_idx').on(t.tenantId, t.employeeId, t.effectiveFrom),
 		uniqueIndex('salary_changes_pending_uq')
 			.on(t.tenantId, t.employeeId)
 			.where(sql`${t.status} = 'pending'`),
