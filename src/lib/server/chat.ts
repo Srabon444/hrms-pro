@@ -22,6 +22,7 @@ import { tenantToday } from './lifecycle';
 import { log } from './log';
 import { moduleOverrides } from './modules';
 import { notify, sendAll } from './notifications';
+import { publishLive } from './live-bus';
 import { hitOrLocal } from './ratelimit';
 import { userCtx, type Access, type requireMember } from './rbac/access';
 import { redis, rkey } from './redis';
@@ -56,8 +57,9 @@ const visible = (v: string) => /[^\s\p{Cf}]/u.test(v);
 const bareName = (v: string) => !/[\p{Cc}\p{Cf}]/u.test(v);
 const belongs = (m: string, c: string) =>
 	sql.raw(`(${c}.archived_at is not null or ${c}.kind not in (${SYNCED_LIST}) or exists (
-		select 1 from memberships ms join employees e on e.id = ms.employee_id
-		where ms.id = ${m}.membership_id and e.status <> 'exited' and case ${c}.kind
+		select 1 from employees e
+		where e.id = (select ms.employee_id from memberships ms where ms.id = ${m}.membership_id)
+			and e.status <> 'exited' and case ${c}.kind
 			when 'department' then e.department_id::text = ${c}.source_key
 			when 'branch' then e.branch_id::text = ${c}.source_key
 			when 'project' then exists (select 1 from project_members pm
@@ -217,6 +219,16 @@ async function partnerActive(tx: Tx, c: Channel, me: string) {
 	const [row] = await tx.execute<{ id: string }>(sql`select membership_id as id from tenant_users
 		where membership_id = ${other}::uuid and membership_status = 'active' and user_status = 'active'`);
 	return !!row;
+}
+
+async function directMembers(tx: Tx, c: Channel) {
+	if (c.kind === 'dm') return c.sourceKey?.split(':') ?? [];
+	if (c.kind !== 'group') return undefined;
+	const rows = await tx
+		.select({ id: chatMembers.membershipId })
+		.from(chatMembers)
+		.where(eq(chatMembers.channelId, c.id));
+	return rows.map((r) => r.id);
 }
 
 const floorFor = (c: Channel, seat: Seat | null) =>
@@ -394,6 +406,7 @@ export async function createChannel(m: Member, raw: { kind?: string; name?: stri
 				{ tenantId: m.tenant.id, channelId: c.id, membershipId: me, role: 'admin' },
 				...others.map((membershipId) => ({ tenantId: m.tenant.id, channelId: c.id, membershipId }))
 			]);
+		await publishLive({ t: 'seat', tenant: m.tenant.id, channel: c.id, add: [me, ...others] });
 		return c.id;
 	});
 }
@@ -546,8 +559,15 @@ export async function sendMessage(
 				body: input.body,
 				mentions: input.mentions
 			})
-			.returning({ id: chatMessages.id });
+			.returning({ id: chatMessages.id, createdAt: chatMessages.createdAt });
 		if (stored.length) await insertFiles(tx, userCtx(m), 'chat_message', msg.id, stored);
+		await publishLive({
+			t: 'msg',
+			tenant: m.tenant.id,
+			channel: c.id,
+			at: msg.createdAt.getTime(),
+			to: await directMembers(tx, c)
+		});
 		await tx.update(chatMembers).set({ lastReadAt: new Date() }).where(eq(chatMembers.id, seat.id));
 		const where = c.kind === 'dm' ? 'a direct message' : (c.name ?? 'a conversation');
 		return notify(
@@ -574,6 +594,7 @@ export async function joinChannel(m: Member, channelId: string) {
 			.insert(chatMembers)
 			.values({ tenantId: m.tenant.id, channelId: c.id, membershipId: m.access.membershipId })
 			.onConflictDoNothing();
+		await publishLive({ t: 'seat', tenant: m.tenant.id, channel: c.id, add: [m.access.membershipId] });
 	});
 }
 
@@ -585,6 +606,7 @@ export async function leaveChannel(m: Member, channelId: string) {
 		if (!['public', 'private', 'group'].includes(c.kind))
 			throw new AppError('forbidden', 'You stay in this conversation while HR data says you belong here.', 403);
 		await tx.delete(chatMembers).where(eq(chatMembers.id, seat.id));
+		await publishLive({ t: 'seat', tenant: m.tenant.id, channel: c.id, drop: [seat.membershipId] });
 	});
 }
 
@@ -607,6 +629,7 @@ export async function addMembers(m: Member, channelId: string, raw: { members: s
 			.insert(chatMembers)
 			.values(others.map((membershipId) => ({ tenantId: m.tenant.id, channelId: c.id, membershipId })))
 			.onConflictDoNothing();
+		await publishLive({ t: 'seat', tenant: m.tenant.id, channel: c.id, add: others });
 	});
 }
 
@@ -708,3 +731,25 @@ export const memberChannels = (access: Access) =>
 		where cm.membership_id = ${access.membershipId}::uuid and ${belongs('cm', 'cc')}
 			and (cc.kind not in ('private', 'group') or ${chatMessages.createdAt} >= cm.created_at))
 		and ${chatMessages.deletedAt} is null`;
+
+export async function seatedChannels(tx: Tx, membershipIds: string[]) {
+	if (!membershipIds.length) return new Map<string, string[]>();
+	const rows = await tx.execute<{ mid: string; channel: string }>(sql`
+		select cm.membership_id as mid, cm.channel_id as channel from chat_members cm
+		join chat_channels cc on cc.id = cm.channel_id
+		where cm.membership_id = any(${uuids(membershipIds)}) and ${belongs('cm', 'cc')}`);
+	return new Map([...Map.groupBy(rows, (r) => r.mid)].map(([mid, list]) => [mid, list.map((r) => r.channel)]));
+}
+
+export async function missedChannels(tx: Tx, membershipId: string, since: Date) {
+	return tx.execute<{ channel: string; at: string }>(sql`
+		select cm.channel_id as channel, x.at from chat_members cm
+		join chat_channels cc on cc.id = cm.channel_id
+		cross join lateral (
+			select floor(extract(epoch from max(m.created_at)) * 1000)::bigint as at from chat_messages m
+			where m.tenant_id = cm.tenant_id and m.channel_id = cm.channel_id and m.deleted_at is null
+				and m.created_at >= ${since.toISOString()}::timestamptz
+				and (cc.kind not in ('private', 'group') or m.created_at >= cm.created_at)
+		) x
+		where cm.membership_id = ${membershipId}::uuid and ${belongs('cm', 'cc')} and x.at is not null`);
+}

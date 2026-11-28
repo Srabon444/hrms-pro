@@ -3,6 +3,7 @@ import { now } from '../clock';
 import { AppError } from '../errors';
 import { authPool } from '../db';
 import { sessions, users } from '../db/schema';
+import { closeStreams } from '../live-bus';
 import { log } from '../log';
 import { redisReady, rkey } from '../redis';
 import { randomToken, sha256 } from './crypto';
@@ -44,9 +45,10 @@ async function cacheSet(row: Cached): Promise<void> {
 	}
 }
 
-async function cacheDrop(ids: string[]): Promise<void> {
+async function cacheDrop(ids: string[], ended = true): Promise<void> {
 	if (!ids.length) return;
 	try {
+		if (ended) await closeStreams('session', ids);
 		await (await redisReady()).del(...ids.map(cacheKey));
 	} catch (err) {
 		log.error({ err: (err as Error).message }, 'session cache invalidation failed');
@@ -160,7 +162,10 @@ export async function deleteSsoSessions(tenantId: string, userId?: string): Prom
 
 export async function refreshUserSessions(userId: string): Promise<void> {
 	const ids = await authPool().db.select({ id: sessions.id }).from(sessions).where(eq(sessions.userId, userId));
-	await cacheDrop(ids.map((s) => s.id));
+	await cacheDrop(
+		ids.map((s) => s.id),
+		false
+	);
 }
 
 export async function markReauth(sessionId: string): Promise<void> {

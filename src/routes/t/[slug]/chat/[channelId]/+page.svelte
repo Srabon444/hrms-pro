@@ -1,10 +1,17 @@
 <script lang="ts">
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
+	import { liveChat } from '#lib/chat-live.ts';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
 	const c = $derived(data.channel);
+	const slug = $derived(data.tenant.slug);
+	const channelId = $derived(data.channel.id);
+	$effect(() => {
+		const id = channelId;
+		return liveChat(slug, (channel) => channel === id);
+	});
 	const base = $derived(`/t/${data.tenant.slug}/chat`);
 	const others = $derived(data.members.filter((x) => !x.me));
 	const when = (d: Date) => new Date(d).toISOString().slice(0, 16).replace('T', ' ');

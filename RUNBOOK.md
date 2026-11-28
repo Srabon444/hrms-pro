@@ -333,6 +333,22 @@ Limits: 30 messages a minute, 10 new conversations and 10 reports an hour per pe
 most 500 people. When ex-employee access expires, the same run removes the person from every conversation, clears
 their authorship (shown as "Former employee") and strips them from mentions.
 
+Live updates use Server-Sent Events at `GET /t/<slug>/chat/stream`. An event carries only the channel id and the message
+time (as the event id); the page then reloads its data through the normal permission checks. Streams hold no database
+connection: each app process keeps one Redis subscriber on the `<REDIS_PREFIX>:live` channel and fans events out to its
+streams. A message reaches the people seated in the channel; creating, joining, leaving or adding people to a channel
+updates open streams at once, and moves made by the HR sync show up within 20 seconds. Every 20 seconds one query per
+process checks each stream's session, user, membership and organisation, and one query per organisation checks the
+module and refreshes channel lists; streams that fail are ended. Signing out, password change, membership disable, exit
+and organisation suspend publish a close message that ends the affected streams at once; a two-factor change does not.
+Every stream gets an event id when it opens. A reconnect sends `Last-Event-ID` and gets the channels with messages from
+30 seconds before that id (at most 24 hours back); a reconnecting Redis subscriber ends its streams so they reconnect
+and replay. A client that stops reading is cut off once 100 events wait for it. Each person may hold 5 streams (Redis
+key `chat-streams:<membership>`, kept for 60 seconds), a sixth gets 429. Responses send `cache-control: no-store` and
+`x-accel-buffering: no`, and the browser waits a random 2 to 10 seconds before reconnecting. Proxies in front of the app
+must not buffer or time out this path within 30 seconds. Streams are left out of `hrms_http_request_duration_seconds`
+and are closed on SIGTERM.
+
 ## Surveys
 
 Anonymous answers cannot be traced back to a person, even with database access: there is no person, time or

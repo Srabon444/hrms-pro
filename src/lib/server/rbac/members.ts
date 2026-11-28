@@ -7,6 +7,7 @@ import { now } from '../clock';
 import { employees, invitations, membershipRoles, memberships, rolePermissions, roles } from '../db/schema';
 import { AppError } from '../errors';
 import { createInvitation, invitationMail } from '../invitations';
+import { closeStreams } from '../live-bus';
 import { sendMail, type Mail } from '../mail';
 import { notify, sendAll } from '../notifications';
 import { withTenant, type TenantCtx, type Tx } from '../tenancy';
@@ -259,7 +260,10 @@ export async function setMemberStatus(
 			.update(memberships)
 			.set({ status, disabledBy: status === 'disabled' ? 'hr' : null })
 			.where(eq(memberships.id, membershipId));
-		if (status === 'disabled') await revokeInvitesBy(tx, membershipId);
+		if (status === 'disabled') {
+			await revokeInvitesBy(tx, membershipId);
+			await closeStreams('membership', [membershipId]);
+		}
 	});
 }
 
