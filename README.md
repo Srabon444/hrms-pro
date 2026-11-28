@@ -137,6 +137,13 @@ Vitest · Playwright · Docker.
   proposal to finance as a pending salary change; nothing changes until finance approves it, and people who cannot be
   applied (a change already waiting, a salary changed since the proposal, a start date not after the current salary)
   are listed with the reason.
+- **Retention risk and headcount forecast** (module, off by default). Each night every current employee gets a score
+  from 0 to 100 built only from HR data: on notice, no pay change in 18 months, a last review below 300, no review in
+  the last two closed cycles, more absence in 90 days than their team, a new manager in 6 months, and under 2 years of
+  service. The page leads with department and team averages; names and their reasons appear only on a second click,
+  which is audited. A 12-month headcount forecast per department adds open roles at last year's fill rate and takes
+  away last year's attrition. Only people who read every salary and every review see it (the owner by default), an
+  employee never sees their own score, and the page says the scores support conversations, never automated decisions.
 - **Travel and per diem.** An optional module (off by default). Employees ask for a trip with its purpose, place,
   dates, estimated cost and an optional advance; their manager (or department head, or a travel approver) decides it
   from the inbox. An approved advance becomes a salary advance for finance to approve, repaid from the salary of the

@@ -1,5 +1,6 @@
 import type { Processor } from 'bullmq';
 import { purgeAiUsage } from './ai/service';
+import { runAttrition } from './analytics';
 import { runAttendance } from './attendance';
 import { runLifecycle } from './exits';
 import { runLearning } from './learning';
@@ -34,7 +35,8 @@ export const LIFECYCLE_STEPS: Record<string, () => Promise<unknown>> = {
 	webhooks: runWebhooks,
 	referralRewards: runReferralRewards,
 	learning: runLearning,
-	formReminders: runFormReminders
+	formReminders: runFormReminders,
+	attrition: runAttrition
 };
 
 export const processors: Record<QueueName, Processor> = {

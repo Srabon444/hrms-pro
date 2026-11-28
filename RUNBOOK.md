@@ -209,6 +209,24 @@ then the proposal can be saved again and re-applied. A closed review cannot be c
 readable in the database only with the salary flag, which `comp.propose` and `comp.manage` set, so an employee never
 reads their own proposal. Increment letters are not generated; issue them from Letters after approval.
 
+## Retention risk
+
+Admin, Retention risk (module `analytics`, off by default). Viewing needs `analytics.read` (restricted, owner only by
+default) plus `salary.read` and `performance.read` for everyone; anyone short of that gets 403. Scores live in
+`attrition_scores`, readable in the database only with the salary flag, so no employee can read their own. The hourly
+job rescores each tenant once a day (counter `attrition_day`), and opening the page does the same if today has not been
+scored yet; it replaces every row, so a score always reflects that day's data. Employees who have left or not yet joined
+are skipped. Factors and weights (capped at 100): on notice (status notice, or a resignation waiting for a decision that
+was made after they joined) 40, no approved pay change in more than 18 months since the last one or the join date 20,
+last finished review below 300 20, no finished review in the two most recent closed cycles that started after they
+joined 10, more absent days in the last 90 than the median of people with the same manager 15, a manager change in the
+last 6 months 15, under 1 year of service 15 or 1 to 2 years 10. High is 60 and above, medium 30 and above. Departments
+and teams of fewer than 3 people show only their size, so the summary never gives away one person's score. Opening the
+people list (500 at most, by department) writes an `attrition.people` entry to the audit log. The forecast per
+department is today's headcount plus open openings times the fill rate (hires in the last 12 months over the headcount
+of openings created in that time, at most 100%) minus today's headcount times the attrition rate of the last 12 months.
+Surveys are not used.
+
 ## Travel and per diem
 
 Off by default; turn on "Travel and per diem" in Settings, Modules. My work, Travel. `travel.request` (every employee)
@@ -322,7 +340,7 @@ the surveys sent to it.
 The worker registers one hourly job (minute 5). For each active tenant it, in order: completes exits whose last day
 has passed and ends expired ex-employee access, accrues leave, recomputes attendance days, prepares and locks meal
 days, retries stuck meal bill emails, purges candidate data past retention, queues webhook deliveries stuck for
-more than 10 minutes again and deletes deliveries older than 30 days. Each step picks up whatever is due, so
+more than 10 minutes again, deletes deliveries older than 30 days and rescores retention risk once a day. Each step picks up whatever is due, so
 a missed hour is caught up by the next one.
 
 ## Deploy

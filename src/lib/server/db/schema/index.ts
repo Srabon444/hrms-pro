@@ -30,3 +30,4 @@ export * from './comp';
 export * from './travel';
 export * from './forms';
 export * from './knowledge';
+export * from './analytics';

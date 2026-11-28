@@ -62,6 +62,7 @@ export const PERMISSIONS = [
 	'announcement.manage',
 	'policy.manage',
 	'kb.manage',
+	'analytics.read',
 	'letter.issue',
 	'report.headcount',
 	'report.attendance',
@@ -112,7 +113,8 @@ const RESTRICTED_EXACT = new Set<Permission>([
 	'ai.manage',
 	'api.manage',
 	'sso.manage',
-	'comp.manage'
+	'comp.manage',
+	'analytics.read'
 ]);
 
 export const isRestricted = (p: Permission): boolean =>
