@@ -72,6 +72,7 @@ async function chatOn(tx: Tx) {
 
 async function syncChannels(tx: Tx, tenantId: string) {
 	await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`chat_sync:${tenantId}`}))`);
+	await tx.execute(sql`set local enable_nestloop = off`);
 	const today = await tenantToday(tx);
 	const hr = await hrMemberships(tx);
 	await tx.execute(sql`

@@ -403,6 +403,7 @@ describe('chat', () => {
 		await sql()`update tenants set status = 'suspended' where id = ${big.id}`;
 		await withTenant(sys(big), (tx) => seedTenant(tx, big.id, TEST_LOCALE));
 		await turnOn(big);
+		await sql()`analyze`;
 		await withTenant(sys(big), (tx) =>
 			tx.execute(dsql`
 				with d as (insert into departments (tenant_id, name)
