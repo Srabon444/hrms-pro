@@ -315,6 +315,24 @@ Comments and reactions are allowed only while the announcement is live and only 
 mentions someone outside the audience is refused. When an ex-employee's access expires, the same run that removes
 survey data anonymises their kudos and comments and deletes their reactions, mentions and received kudos.
 
+## Chat
+
+Off by default; turn on "Chat" in Settings, Modules. Communicate, Chat. Every active member can use it; `chat.moderate`
+(HR admin and owner) receives reports. Synced channels (department, branch, open project, joining month) are rebuilt
+set-based by the hourly job and whenever a chat page opens, at most once every 30 seconds per tenant (Redis key
+`chat-sync`). Between rebuilds every read, write, file download and search checks the person's current department,
+branch, project or joining month, so moving someone takes their access away at once; being added shows up on the next
+rebuild. A deleted department or branch, or a closed project, archives its channel: it becomes read only for the
+people in it at that moment and reopens if the project reopens. Joining-month channels hold that month's joiners plus
+active owners and HR admins, and are archived 90 days after the month ends. Members whose membership or user is no
+longer active are removed from every conversation; a direct message with them stays readable but read only, and both
+people are back in it once access returns. `chat_messages` is excluded from the audit log; reports write `chat.report`
+with the channel, the message id and its first 200 characters, and a person reports a message once. Channel names
+cannot hold line breaks, tabs or invisible characters, and messages cannot hold control or text-direction characters.
+Limits: 30 messages a minute, 10 new conversations and 10 reports an hour per person; a conversation page lists at
+most 500 people. When ex-employee access expires, the same run removes the person from every conversation, clears
+their authorship (shown as "Former employee") and strips them from mentions.
+
 ## Surveys
 
 Anonymous answers cannot be traced back to a person, even with database access: there is no person, time or
@@ -340,8 +358,8 @@ the surveys sent to it.
 The worker registers one hourly job (minute 5). For each active tenant it, in order: completes exits whose last day
 has passed and ends expired ex-employee access, accrues leave, recomputes attendance days, prepares and locks meal
 days, retries stuck meal bill emails, purges candidate data past retention, queues webhook deliveries stuck for
-more than 10 minutes again, deletes deliveries older than 30 days and rescores retention risk once a day. Each step picks up whatever is due, so
-a missed hour is caught up by the next one.
+more than 10 minutes again, deletes deliveries older than 30 days, rescores retention risk once a day and brings chat
+channels in step with HR data. Each step picks up whatever is due, so a missed hour is caught up by the next one.
 
 ## Deploy
 
