@@ -516,6 +516,7 @@ const PROVIDERS: Provider[] = [
 				.select({
 					id: chatMessages.id,
 					channelId: chatMessages.channelId,
+					parentId: chatMessages.parentId,
 					body: chatMessages.body,
 					at: chatMessages.createdAt
 				})
@@ -528,7 +529,7 @@ const PROVIDERS: Provider[] = [
 				id: r.id,
 				title: r.body.length > 80 ? `${r.body.slice(0, 79)}…` : r.body,
 				sub: r.at.toISOString().slice(0, 10),
-				href: `chat/${r.channelId}`
+				href: r.parentId ? `chat/${r.channelId}?thread=${r.parentId}` : `chat/${r.channelId}`
 			}));
 		}
 	}

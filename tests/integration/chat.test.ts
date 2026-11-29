@@ -165,7 +165,7 @@ describe('chat', () => {
 		const closed = await channelOf('project', project);
 		expect(closed.archived_at).not.toBeNull();
 		expect(await seats(closed.id)).toEqual(['oli:member', 'sue:member']);
-		expect(await channelPage(who.sue, closed.id, null)).toMatchObject({ member: true, canWrite: false });
+		expect(await channelPage(who.sue, closed.id)).toMatchObject({ member: true, canWrite: false });
 		expect((await chatHome(who.sue, null)).channels.find((c) => c.id === closed.id)?.archived).toBe(true);
 
 		await sql()`update projects set status = 'active' where id = ${project}`;
@@ -198,7 +198,7 @@ describe('chat', () => {
 			withTenant(userCtx(m), (tx) => globalSearch(tx, { access: m.access, active: true }, 'ops budget draft'));
 		await sql()`update employees set department_id = ${dept.Sales} where id = ${emp.oli}`;
 		try {
-			expect(await code(channelPage(who.oli, ops, null))).toBe('not_found');
+			expect(await code(channelPage(who.oli, ops))).toBe('not_found');
 			expect(await code(sendMessage(who.oli, ops, { body: 'still here', mentions: [] }))).toBe('not_found');
 			expect((await find(who.oli)).filter((h) => h.kind === 'message')).toHaveLength(0);
 			expect(await withTenant(userCtx(who.oli), (tx) => chatAttachments.canRead(tx, who.oli.access, msg.id))).toBe(
@@ -217,7 +217,7 @@ describe('chat', () => {
 		try {
 			await sync();
 			expect(await code(sendMessage(who.oli, dm, { body: 'anyone there', mentions: [] }))).toBe('archived');
-			expect(await channelPage(who.oli, dm, null)).toMatchObject({
+			expect(await channelPage(who.oli, dm)).toMatchObject({
 				canWrite: false,
 				channel: { name: 'Former employee' }
 			});
@@ -236,10 +236,10 @@ describe('chat', () => {
 		expect(await code(openDirect(who.sam, { membershipId: id('xan') }))).toBe('invalid_member');
 		expect(await code(openDirect(who.sam, { membershipId: 'nope' }))).toBe('invalid: Pick a person.');
 		expect(await openDirect(who.sam, { membershipId: id('sue').toUpperCase() })).toBe(dm);
-		expect(await code(channelPage(who.oli, dm, null))).toBe('not_found');
-		expect(await code(channelPage(who.xan, dm, null))).toBe('not_found');
+		expect(await code(channelPage(who.oli, dm))).toBe('not_found');
+		expect(await code(channelPage(who.xan, dm))).toBe('not_found');
 		expect(await code(sendMessage(who.oli, dm, { body: 'hi', mentions: [] }))).toBe('not_found');
-		const page = await channelPage(who.sam, dm, null);
+		const page = await channelPage(who.sam, dm);
 		expect(page.channel.name).toBe('sue person');
 		expect(page.canLeave).toBe(false);
 		expect(page.memberCount).toBe(2);
@@ -263,7 +263,7 @@ describe('chat', () => {
 		expect(await seats(priv)).toEqual(['sam:admin', 'sue:member']);
 
 		await sendMessage(who.sam, pub, { body: 'hello all', mentions: [] });
-		const peek = await channelPage(who.oli, pub, null);
+		const peek = await channelPage(who.oli, pub);
 		expect(peek).toMatchObject({ member: false, canWrite: false });
 		expect(peek.messages.map((x) => x.body)).toEqual(['hello all']);
 		expect(await code(sendMessage(who.oli, pub, { body: 'x', mentions: [] }))).toBe('forbidden');
@@ -273,19 +273,19 @@ describe('chat', () => {
 		expect(await seats(pub)).toEqual(['sam:admin']);
 
 		await sendMessage(who.sam, priv, { body: 'before oli', mentions: [] });
-		expect(await code(channelPage(who.oli, priv, null))).toBe('not_found');
+		expect(await code(channelPage(who.oli, priv))).toBe('not_found');
 		expect(await code(joinChannel(who.oli, priv))).toBe('not_found');
 		expect(await code(addMembers(who.sue, priv, { members: [id('oli')] }))).toBe('forbidden');
 		await addMembers(who.sam, priv, { members: [id('oli')] });
 		await sendMessage(who.sam, priv, { body: 'after oli', mentions: [] });
-		expect((await channelPage(who.oli, priv, null)).messages.map((x) => x.body)).toEqual(['after oli']);
-		expect((await channelPage(who.sue, priv, null)).messages.map((x) => x.body)).toEqual(['before oli', 'after oli']);
+		expect((await channelPage(who.oli, priv)).messages.map((x) => x.body)).toEqual(['after oli']);
+		expect((await channelPage(who.sue, priv)).messages.map((x) => x.body)).toEqual(['before oli', 'after oli']);
 	});
 
 	it('sends messages, notifies mentions and counts unread', async () => {
 		const ops = (await channelOf('department', dept.Ops)).id;
 		await chatHome(who.new, null);
-		await channelPage(who.new, ops, null);
+		await channelPage(who.new, ops);
 		expect(await code(sendMessage(who.oli, ops, { body: '  \r\n ', mentions: [] }))).toBe('invalid: Write a message.');
 		expect(await code(sendMessage(who.oli, ops, { body: 'a\u0000b', mentions: [] }))).toBe(
 			'invalid: The message cannot contain control characters.'
@@ -314,7 +314,7 @@ describe('chat', () => {
 		await setMuted(who.new, ops, true);
 		expect((await chatHome(who.new, null)).unread).toBe(0);
 		await setMuted(who.new, ops, false);
-		const page = await channelPage(who.new, ops, null);
+		const page = await channelPage(who.new, ops);
 		expect(page.messages.slice(-2).map((x) => x.body)).toEqual(['line one\nline two', 'again']);
 		expect(page.messages.at(-2)?.mentions).toEqual(['new person']);
 		expect((await chatHome(who.new, 'unread')).channels).toEqual([]);
@@ -330,16 +330,16 @@ describe('chat', () => {
 				from generate_series(1, 120) n`)
 		);
 		await sql()`update chat_members set created_at = now() - interval '1 hour' where channel_id = ${g}`;
-		const first = await channelPage(who.sue, g, null);
+		const first = await channelPage(who.sue, g);
 		expect(first.messages).toHaveLength(50);
 		expect(first.messages.at(-1)?.body).toBe('m120');
 		expect(first.more).toBe(true);
-		const second = await channelPage(who.sue, g, first.oldest);
+		const second = await channelPage(who.sue, g, { before: first.oldest });
 		expect(second.messages[0].body).toBe('m21');
-		const third = await channelPage(who.sue, g, second.oldest);
+		const third = await channelPage(who.sue, g, { before: second.oldest });
 		expect(third.messages.map((x) => x.body)).toEqual(Array.from({ length: 20 }, (_, i) => `m${i + 1}`));
 		expect(third.more).toBe(false);
-		expect((await channelPage(who.sue, g, 'garbage')).messages).toHaveLength(50);
+		expect((await channelPage(who.sue, g, { before: 'garbage' })).messages).toHaveLength(50);
 	});
 
 	it('limits how fast one person sends', async () => {
@@ -396,7 +396,7 @@ describe('chat', () => {
 				and (author_membership_id = ${id('new')} or ${id('new')}::uuid = any(mentions))`;
 		expect(row.n).toBe(0);
 		expect((await seats(ops)).some((s) => s.startsWith('new:'))).toBe(false);
-		const page = await channelPage(who.oli, ops, null);
+		const page = await channelPage(who.oli, ops);
 		expect(page.messages.find((x) => x.body === 'line one\nline two')?.mentions).toEqual([]);
 	});
 

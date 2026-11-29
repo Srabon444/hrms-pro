@@ -176,7 +176,13 @@ Vitest · Playwright · Docker.
   people who can read them. Anyone can report a message to HR, which is audited. Unread counts skip muted
   conversations. When an ex-employee's access ends, their messages show as "Former employee". New messages appear
   live on an open chat page, without losing what you are typing; signing out, a password change, a disabled account
-  or membership, leaving the organisation or a suspended organisation ends the live connection at once.
+  or membership, leaving the organisation or a suspended organisation ends the live connection at once. Replies go in
+  threads (the parent author is told), messages take reactions from a fixed set of 8, and authors can edit a message
+  for 15 minutes and remove it at any time. Channel admins and `chat.moderate` holders remove messages in channels they
+  can read, and moderators work a report queue that shows only the reported message, never the rest of a private
+  conversation. A compliance export (`chat.export`, owner only by default) needs a reason, up to 50 people and a
+  period of up to a year, and a second person with export access to approve it; the requester can download the CSV
+  (including direct messages, edits and removed messages) for 7 days, and every step is audited.
 - **Surveys, eNPS and suggestion box.** HR builds short surveys (1 to 5 ratings, eNPS, one choice from a list,
   written answers) for everyone, a department or a branch, opens them, sends up to two reminders to people who have
   not answered and closes them. Anonymous surveys keep no link between a person and their answers: who answered and

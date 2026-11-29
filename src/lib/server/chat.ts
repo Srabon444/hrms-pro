@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { moduleOn } from '../modules';
 import { insertFiles, prepareFiles, type AttachmentRules } from './attachments';
@@ -9,12 +9,16 @@ import {
 	chatChannels,
 	chatMembers,
 	chatMessages,
+	chatReactions,
+	chatReports,
+	CHAT_EMOJI,
 	CHAT_SYNCED,
 	membershipRoles,
 	memberships,
 	rolePermissions,
 	tenants
 } from './db/schema';
+import { now } from './clock';
 import { AppError } from './errors';
 import { hrMemberships } from './exits';
 import { discardFiles, filesFor } from './file-store';
@@ -24,7 +28,7 @@ import { moduleOverrides } from './modules';
 import { notify, sendAll } from './notifications';
 import { publishLive } from './live-bus';
 import { hitOrLocal } from './ratelimit';
-import { userCtx, type Access, type requireMember } from './rbac/access';
+import { scopesOf, userCtx, type Access, type requireMember } from './rbac/access';
 import { redis, rkey } from './redis';
 import { systemCtx, withTenant, type Tx } from './tenancy';
 
@@ -42,7 +46,10 @@ export const CHAT = {
 	createdPerHour: 10,
 	archiveDays: 90,
 	listed: 500,
-	reportDays: 30
+	editMinutes: 15,
+	replies: 200,
+	reactsPerMinute: 60,
+	editsPerMinute: 30
 };
 const FORMER = 'Former employee';
 const SYNCED_LIST = CHAT_SYNCED.map((k) => `'${k}'`).join(',');
@@ -52,7 +59,7 @@ const HISTORY_FROM_JOIN = ['private', 'group'];
 
 const uuids = (ids: string[]) => sql`${`{${ids.join(',')}}`}::uuid[]`;
 const missing = () => new AppError('not_found', 'That conversation does not exist.', 404);
-const plain = (v: string) => !/(?![\n\t])\p{Cc}|[\u202a-\u202e\u2066-\u2069]/u.test(v);
+export const plain = (v: string) => !/(?![\n\t])\p{Cc}|[\u202a-\u202e\u2066-\u2069]/u.test(v);
 const visible = (v: string) => /[^\s\p{Cf}]/u.test(v);
 const bareName = (v: string) => !/[\p{Cc}\p{Cf}]/u.test(v);
 const belongs = (m: string, c: string) =>
@@ -187,6 +194,7 @@ export async function forgetChatters(tx: Tx, membershipIds: string[]) {
 			mentions: sql`array(select x from unnest(${chatMessages.mentions}) x where x <> all(${uuids(membershipIds)}))`
 		})
 		.where(sql`${chatMessages.mentions} && ${uuids(membershipIds)}`);
+	await tx.delete(chatReactions).where(inArray(chatReactions.membershipId, membershipIds));
 	await tx.delete(chatMembers).where(inArray(chatMembers.membershipId, membershipIds));
 }
 
@@ -231,6 +239,13 @@ async function directMembers(tx: Tx, c: Channel) {
 	return rows.map((r) => r.id);
 }
 
+const threadAfter = (x: string, since: SQL) => {
+	const m = sql.raw(x);
+	return sql`(${m}.created_at >= ${since} and (${m}.parent_id is null or exists (
+		select 1 from chat_messages p where p.id = ${m}.parent_id and p.created_at >= ${since})))`;
+};
+const sinceDate = (d: Date) => sql`${d.toISOString()}::timestamptz`;
+
 const floorFor = (c: Channel, seat: Seat | null) =>
 	seat && HISTORY_FROM_JOIN.includes(c.kind) ? seat.createdAt : null;
 
@@ -267,7 +282,7 @@ export async function chatHome(m: Member, rawTab: string | null) {
 			select c.id, c.kind, c.name, c.source_key, c.archived_at is not null as archived, m.muted,
 				(select count(*) from chat_messages x where x.channel_id = c.id and x.created_at > m.last_read_at
 					and x.deleted_at is null and x.author_membership_id is distinct from m.membership_id
-					and (c.kind not in ('private', 'group') or x.created_at >= m.created_at))::int as unread,
+					and (c.kind not in ('private', 'group') or ${threadAfter('x', sql.raw('m.created_at'))}))::int as unread,
 				(select max(x.created_at) from chat_messages x where x.channel_id = c.id) as last_at
 			from chat_members m join chat_channels c on c.id = m.channel_id
 			where m.membership_id = ${me}::uuid and ${belongs('m', 'c')}
@@ -305,8 +320,18 @@ export async function chatHome(m: Member, rawTab: string | null) {
 			select membership_id as id, name from tenant_users
 			where membership_status = 'active' and user_status = 'active' and membership_id <> ${me}::uuid
 			order by name limit 1000`);
+		const canModerate = scopesOf(m.access, 'chat.moderate').includes('all');
+		const [open] = canModerate
+			? await tx
+					.select({ n: sql<number>`count(distinct ${chatReports.messageId})::int` })
+					.from(chatReports)
+					.where(isNull(chatReports.resolvedAt))
+			: [{ n: 0 }];
 		return {
 			tab,
+			canModerate,
+			openReports: open.n,
+			canExport: scopesOf(m.access, 'chat.export').includes('all'),
 			channels: shown,
 			unread: all.reduce((n, c) => n + (c.muted ? 0 : c.unread), 0),
 			joinable: [...joinable],
@@ -413,14 +438,72 @@ export async function createChannel(m: Member, raw: { kind?: string; name?: stri
 
 const cursorSchema = z.uuid().optional().catch(undefined);
 
-export async function channelPage(m: Member, channelId: string, rawBefore: string | null) {
+type Row = typeof chatMessages.$inferSelect;
+type Reaction = { emoji: string; count: number; mine: boolean };
+
+const removed = () => new AppError('removed', 'That message was removed.', 409);
+const readOnly = () => new AppError('archived', 'This conversation is read only.', 409);
+const emojiOrder = (e: string) => (CHAT_EMOJI as readonly string[]).indexOf(e);
+
+const moderatesHere = (access: Access, c: Channel, seat: Seat | null) =>
+	c.kind !== 'dm' &&
+	(seat?.role === 'admin' || (scopesOf(access, 'chat.moderate').includes('all') && (!!seat || c.kind === 'public')));
+
+async function messageIn(tx: Tx, c: Channel, seat: Seat | null, messageId: string) {
+	const floor = floorFor(c, seat);
+	const [msg] = await tx
+		.select()
+		.from(chatMessages)
+		.where(
+			and(
+				eq(chatMessages.id, messageId),
+				eq(chatMessages.channelId, c.id),
+				floor ? threadAfter('chat_messages', sinceDate(floor)) : undefined
+			)
+		);
+	if (!msg) throw new AppError('not_found', 'That message does not exist.', 404);
+	return msg;
+}
+
+async function reactionsFor(tx: Tx, me: string, ids: string[]) {
+	if (!ids.length) return new Map<string, Reaction[]>();
+	const rows = await tx.execute<Reaction & { id: string }>(sql`
+		select message_id as id, emoji, count(*)::int as count, bool_or(membership_id = ${me}::uuid) as mine
+		from chat_reactions where message_id = any(${uuids(ids)}) group by message_id, emoji`);
+	return new Map(
+		[...Map.groupBy(rows, (r) => r.id)].map(([id, list]) => [
+			id,
+			list
+				.map(({ emoji, count, mine }) => ({ emoji, count, mine }))
+				.sort((a, b) => emojiOrder(a.emoji) - emojiOrder(b.emoji))
+		])
+	);
+}
+
+async function replyCounts(tx: Tx, ids: string[], floor: Date | null) {
+	if (!ids.length) return new Map<string, { count: number; last: Date }>();
+	const rows = await tx.execute<{ id: string; count: number; last: string }>(sql`
+		select parent_id as id, count(*)::int as count, max(created_at) as last from chat_messages
+		where parent_id = any(${uuids(ids)}) and deleted_at is null
+			${floor ? sql`and created_at >= ${floor.toISOString()}::timestamptz` : sql``}
+		group by parent_id`);
+	return new Map(rows.map((r) => [r.id, { count: r.count, last: new Date(r.last) }]));
+}
+
+export async function channelPage(
+	m: Member,
+	channelId: string,
+	q: { before?: string | null; thread?: string | null } = {}
+) {
 	await syncTenantChat(m.tenant.id);
 	return withTenant(userCtx(m), async (tx) => {
 		if (!(await chatOn(tx))) throw missing();
 		const me = m.access.membershipId;
 		const { channel: c, seat } = await seatFor(tx, m.access, channelId);
-		const before = cursorSchema.parse(rawBefore ?? undefined);
+		const before = cursorSchema.parse(q.before ?? undefined);
+		const threadId = cursorSchema.parse(q.thread ?? undefined);
 		const floor = floorFor(c, seat);
+		const inView = and(eq(chatMessages.channelId, c.id), floor ? gte(chatMessages.createdAt, floor) : undefined);
 		const [anchor] = before
 			? await tx
 					.select({ at: chatMessages.createdAt, id: chatMessages.id })
@@ -432,8 +515,8 @@ export async function channelPage(m: Member, channelId: string, rawBefore: strin
 			.from(chatMessages)
 			.where(
 				and(
-					eq(chatMessages.channelId, c.id),
-					floor ? gte(chatMessages.createdAt, floor) : undefined,
+					inView,
+					isNull(chatMessages.parentId),
 					anchor
 						? or(
 								lt(chatMessages.createdAt, anchor.at),
@@ -446,6 +529,23 @@ export async function channelPage(m: Member, channelId: string, rawBefore: strin
 			.limit(CHAT.page + 1);
 		const more = rows.length > CHAT.page;
 		const page = rows.slice(0, CHAT.page).reverse();
+		const [parent] = threadId
+			? await tx
+					.select()
+					.from(chatMessages)
+					.where(and(inView, eq(chatMessages.id, threadId), isNull(chatMessages.parentId)))
+			: [];
+		const replies = parent
+			? (
+					await tx
+						.select()
+						.from(chatMessages)
+						.where(and(inView, eq(chatMessages.parentId, parent.id)))
+						.orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
+						.limit(CHAT.replies)
+				).reverse()
+			: [];
+		const shown = [...page, ...(parent ? [parent, ...replies] : [])];
 		const members = await tx.execute<{ id: string; role: string; name: string | null }>(sql`
 			select m.membership_id as id, m.role, tu.name from chat_members m
 			left join tenant_users tu on tu.membership_id = m.membership_id and tu.membership_status <> 'disabled'
@@ -458,16 +558,15 @@ export async function channelPage(m: Member, channelId: string, rawBefore: strin
 		const other = dmOther(c, me);
 		const names = await liveNames(tx, [
 			...new Set([
-				...page.flatMap((r) => [...(r.authorMembershipId ? [r.authorMembershipId] : []), ...r.mentions]),
+				...shown.flatMap((r) => [...(r.authorMembershipId ? [r.authorMembershipId] : []), ...r.mentions]),
 				...(other ? [other] : [])
 			])
 		]);
-		const attached = await filesFor(
-			tx,
-			'chat_message',
-			page.map((r) => r.id)
-		);
-		if (seat && !before)
+		const ids = [...new Set(shown.map((r) => r.id))];
+		const attached = await filesFor(tx, 'chat_message', ids);
+		const reactions = await reactionsFor(tx, me, ids);
+		const threads = await replyCounts(tx, [...page.map((r) => r.id), ...(parent ? [parent.id] : [])], floor);
+		if (seat && !before && !parent)
 			await tx.update(chatMembers).set({ lastReadAt: new Date() }).where(eq(chatMembers.id, seat.id));
 		const synced = (CHAT_SYNCED as readonly string[]).includes(c.kind);
 		const canAdd = seat?.role === 'admin' && ['private', 'group'].includes(c.kind) && !c.archivedAt;
@@ -478,6 +577,30 @@ export async function channelPage(m: Member, channelId: string, rawBefore: strin
 					select 1 from chat_members m where m.channel_id = ${c.id}::uuid and m.membership_id = tu.membership_id)
 				order by tu.name limit 1000`)
 			: [];
+		const canWrite = !!seat && !c.archivedAt && (await partnerActive(tx, c, me));
+		const moderate = moderatesHere(m.access, c, seat);
+		const at = now().getTime();
+		const shape = (r: Row) => {
+			const live = !r.deletedAt;
+			const mine = r.authorMembershipId === me;
+			const thread = threads.get(r.id);
+			return {
+				id: r.id,
+				body: live ? r.body : null,
+				at: r.createdAt,
+				mine,
+				author: (r.authorMembershipId && names.get(r.authorMembershipId)) ?? FORMER,
+				mentions: r.mentions.map((x) => names.get(x)).filter((v): v is string => !!v),
+				files: live ? (attached.get(r.id) ?? []) : [],
+				edited: live && !!r.editedAt,
+				canEdit: live && mine && canWrite && at - r.createdAt.getTime() < CHAT.editMinutes * 60_000,
+				canRemove: live && (mine || moderate),
+				canReport: live && !mine && !!seat,
+				reactions: live ? (reactions.get(r.id) ?? []) : [],
+				replies: thread?.count ?? 0,
+				lastReply: thread?.last ?? null
+			};
+		};
 		return {
 			channel: {
 				id: c.id,
@@ -488,49 +611,52 @@ export async function channelPage(m: Member, channelId: string, rawBefore: strin
 			},
 			member: !!seat,
 			muted: seat?.muted ?? false,
-			canWrite: !!seat && !c.archivedAt && (await partnerActive(tx, c, me)),
+			canWrite,
 			canLeave: !!seat && ['public', 'private', 'group'].includes(c.kind),
 			canAdd,
 			people: [...people],
+			emoji: [...CHAT_EMOJI],
 			more,
 			oldest: page[0]?.id ?? null,
-			messages: page.map((r) => ({
-				id: r.id,
-				body: r.deletedAt ? null : r.body,
-				at: r.createdAt,
-				mine: r.authorMembershipId === me,
-				author: (r.authorMembershipId && names.get(r.authorMembershipId)) ?? FORMER,
-				mentions: r.mentions.map((x) => names.get(x)).filter((v): v is string => !!v),
-				files: r.deletedAt ? [] : (attached.get(r.id) ?? [])
-			})),
+			messages: page.map(shape),
+			thread: parent
+				? { parent: shape(parent), replies: replies.map(shape), capped: replies.length === CHAT.replies }
+				: null,
 			memberCount: count,
 			members: members.map((x) => ({ id: x.id, role: x.role, me: x.id === me, name: x.name ?? FORMER }))
 		};
 	});
 }
 
+const bodySchema = z
+	.string()
+	.transform((v) => v.replaceAll('\r\n', '\n').trim())
+	.pipe(
+		z
+			.string()
+			.min(1, 'Write a message.')
+			.max(CHAT.message, `Keep the message under ${CHAT.message} characters.`)
+			.refine(plain, 'The message cannot contain control characters.')
+			.refine(visible, 'Write a message.')
+	);
+
 export const messageSchema = z.object({
-	body: z
+	body: bodySchema,
+	mentions: idList(CHAT.mentions, `Mention at most ${CHAT.mentions} people.`),
+	parent: z
 		.string()
-		.transform((v) => v.replaceAll('\r\n', '\n').trim())
-		.pipe(
-			z
-				.string()
-				.min(1, 'Write a message.')
-				.max(CHAT.message, `Keep the message under ${CHAT.message} characters.`)
-				.refine(plain, 'The message cannot contain control characters.')
-				.refine(visible, 'Write a message.')
-		),
-	mentions: idList(CHAT.mentions, `Mention at most ${CHAT.mentions} people.`)
+		.optional()
+		.transform((v) => v || undefined)
+		.pipe(lower.optional())
 });
 
 export async function sendMessage(
 	m: Member,
 	channelId: string,
-	raw: { body?: string; mentions: string[] },
+	raw: { body?: string; mentions: string[]; parent?: string },
 	attached: File[] = []
 ) {
-	const input = messageSchema.parse({ body: raw.body ?? '', mentions: raw.mentions });
+	const input = messageSchema.parse({ body: raw.body ?? '', mentions: raw.mentions, parent: raw.parent });
 	const limit = await hitOrLocal('chat-send', m.access.membershipId, CHAT.perMinute, 60_000);
 	if (!limit.ok) throw new AppError('rate_limited', 'You are sending messages too fast. Wait a moment.', 429);
 	const stored = attached.length ? await prepareFiles(m.tenant.id, 'chat_message', attached) : [];
@@ -542,19 +668,26 @@ export async function sendMessage(
 		if (c.archivedAt) throw new AppError('archived', 'This conversation is archived.', 409);
 		if (!(await partnerActive(tx, c, me)))
 			throw new AppError('archived', 'This person no longer has access, so the conversation is read only.', 409);
-		const seated = input.mentions.length
+		const parent = input.parent ? await messageIn(tx, c, seat, input.parent) : null;
+		if (parent?.parentId) throw new AppError('not_found', 'That message does not exist.', 404);
+		if (parent?.deletedAt) throw new AppError('removed', 'That message was removed, so you cannot reply to it.', 409);
+		const replyTo = parent?.authorMembershipId && parent.authorMembershipId !== me ? parent.authorMembershipId : null;
+		const wanted = [...new Set([...input.mentions, ...(replyTo ? [replyTo] : [])])];
+		const seated = wanted.length
 			? await tx
-					.select({ id: chatMembers.membershipId, muted: chatMembers.muted })
+					.select({ id: chatMembers.membershipId })
 					.from(chatMembers)
-					.where(and(eq(chatMembers.channelId, c.id), inArray(chatMembers.membershipId, input.mentions)))
+					.where(and(eq(chatMembers.channelId, c.id), inArray(chatMembers.membershipId, wanted)))
 			: [];
-		if (input.mentions.some((id) => id === me) || seated.length !== input.mentions.length)
+		const inside = new Set(seated.map((r) => r.id));
+		if (input.mentions.some((id) => id === me || !inside.has(id)))
 			throw new AppError('invalid_mention', 'You can only mention other people in this conversation.', 400);
 		const [msg] = await tx
 			.insert(chatMessages)
 			.values({
 				tenantId: m.tenant.id,
 				channelId: c.id,
+				parentId: parent?.id ?? null,
 				authorMembershipId: me,
 				body: input.body,
 				mentions: input.mentions
@@ -570,18 +703,123 @@ export async function sendMessage(
 		});
 		await tx.update(chatMembers).set({ lastReadAt: new Date() }).where(eq(chatMembers.id, seat.id));
 		const where = c.kind === 'dm' ? 'a direct message' : (c.name ?? 'a conversation');
-		return notify(
+		const link = parent ? `chat/${c.id}?thread=${parent.id}` : `chat/${c.id}`;
+		const mentioned = await notify(
 			tx,
 			m.tenant.id,
 			input.mentions,
-			{ category: 'chat', title: `You were mentioned in ${where}`, link: `chat/${c.id}` },
+			{ category: 'chat', title: `You were mentioned in ${where}`, link },
 			m.tenant.slug
 		);
+		const replied =
+			replyTo && inside.has(replyTo) && !input.mentions.includes(replyTo)
+				? await notify(
+						tx,
+						m.tenant.id,
+						[replyTo],
+						{ category: 'chat', title: `Someone replied to your message in ${where}`, link },
+						m.tenant.slug
+					)
+				: [];
+		return [...mentioned, ...replied];
 	}).catch(async (err) => {
 		await discardFiles(stored);
 		throw err;
 	});
 	await sendAll(mails);
+}
+
+const editSchema = z.object({ messageId: lower, body: bodySchema });
+
+export async function editMessage(m: Member, channelId: string, raw: { messageId?: string; body?: string }) {
+	const input = editSchema.parse({ messageId: raw.messageId, body: raw.body ?? '' });
+	const limit = await hitOrLocal('chat-edit', m.access.membershipId, CHAT.editsPerMinute, 60_000);
+	if (!limit.ok) throw new AppError('rate_limited', 'You are editing too fast. Wait a moment.', 429);
+	return withTenant(userCtx(m), async (tx) => {
+		if (!(await chatOn(tx))) throw missing();
+		const me = m.access.membershipId;
+		const { channel: c, seat } = await seatFor(tx, m.access, channelId);
+		const msg = await messageIn(tx, c, seat, input.messageId);
+		if (msg.authorMembershipId !== me) throw new AppError('forbidden', 'You can only edit your own messages.', 403);
+		if (msg.deletedAt) throw removed();
+		if (!seat || c.archivedAt || !(await partnerActive(tx, c, me))) throw readOnly();
+		if (now().getTime() - msg.createdAt.getTime() >= CHAT.editMinutes * 60_000)
+			throw new AppError('too_late', `Messages can be edited for ${CHAT.editMinutes} minutes after sending.`, 409);
+		if (msg.body === input.body) return;
+		await tx
+			.update(chatMessages)
+			.set({
+				body: input.body,
+				editedAt: now(),
+				originalBody: sql`coalesce(${chatMessages.originalBody}, ${chatMessages.body})`
+			})
+			.where(eq(chatMessages.id, msg.id));
+		await publishLive({ t: 'msg', tenant: m.tenant.id, channel: c.id, at: now().getTime() });
+	});
+}
+
+export async function removeAndResolve(tx: Tx, m: Member, msg: { id: string; channelId: string }, audited: boolean) {
+	await tx
+		.update(chatMessages)
+		.set({ deletedAt: now(), deletedByUserId: m.user.userId })
+		.where(and(eq(chatMessages.id, msg.id), isNull(chatMessages.deletedAt)));
+	if (audited) await auditEvent(tx, userCtx(m), 'chat_messages', msg.id, 'chat.remove', { channel: msg.channelId });
+	await tx
+		.update(chatReports)
+		.set({ resolvedAt: now(), resolvedByUserId: m.user.userId, outcome: 'removed' })
+		.where(and(eq(chatReports.messageId, msg.id), isNull(chatReports.resolvedAt)));
+	await publishLive({ t: 'msg', tenant: m.tenant.id, channel: msg.channelId, at: now().getTime() });
+}
+
+export async function removeMessage(m: Member, channelId: string, rawId: string) {
+	const messageId = lower.safeParse(rawId);
+	if (!messageId.success) throw new AppError('not_found', 'That message does not exist.', 404);
+	return withTenant(userCtx(m), async (tx) => {
+		if (!(await chatOn(tx))) throw missing();
+		const { channel: c, seat } = await seatFor(tx, m.access, channelId);
+		const msg = await messageIn(tx, c, seat, messageId.data);
+		if (msg.deletedAt) return;
+		const mine = msg.authorMembershipId === m.access.membershipId;
+		if (!mine && !moderatesHere(m.access, c, seat))
+			throw new AppError('forbidden', 'You can only remove your own messages.', 403);
+		await removeAndResolve(tx, m, msg, !mine);
+	});
+}
+
+const reactSchema = z.object({
+	messageId: lower,
+	emoji: z.enum(CHAT_EMOJI, { message: 'Pick a reaction.' })
+});
+
+export async function reactMessage(m: Member, channelId: string, raw: { messageId?: string; emoji?: string }) {
+	const input = reactSchema.parse(raw);
+	const limit = await hitOrLocal('chat-react', m.access.membershipId, CHAT.reactsPerMinute, 60_000);
+	if (!limit.ok) throw new AppError('rate_limited', 'You are reacting too fast. Wait a moment.', 429);
+	return withTenant(userCtx(m), async (tx) => {
+		if (!(await chatOn(tx))) throw missing();
+		const me = m.access.membershipId;
+		const { channel: c, seat } = await seatFor(tx, m.access, channelId);
+		if (!seat) throw new AppError('forbidden', 'Join the channel to react in it.', 403);
+		if (c.archivedAt || !(await partnerActive(tx, c, me))) throw readOnly();
+		const msg = await messageIn(tx, c, seat, input.messageId);
+		if (msg.deletedAt) throw removed();
+		const added = await tx
+			.insert(chatReactions)
+			.values({ tenantId: m.tenant.id, messageId: msg.id, membershipId: me, emoji: input.emoji })
+			.onConflictDoNothing()
+			.returning({ id: chatReactions.id });
+		if (!added.length)
+			await tx
+				.delete(chatReactions)
+				.where(
+					and(
+						eq(chatReactions.messageId, msg.id),
+						eq(chatReactions.membershipId, me),
+						eq(chatReactions.emoji, input.emoji)
+					)
+				);
+		await publishLive({ t: 'msg', tenant: m.tenant.id, channel: c.id, at: now().getTime() });
+	});
 }
 
 export async function joinChannel(m: Member, channelId: string) {
@@ -642,7 +880,7 @@ export async function setMuted(m: Member, channelId: string, muted: boolean) {
 	});
 }
 
-async function moderators(tx: Tx) {
+export async function holders(tx: Tx, permission: 'chat.moderate' | 'chat.export') {
 	const rows = await tx
 		.selectDistinct({ id: memberships.id })
 		.from(membershipRoles)
@@ -650,7 +888,7 @@ async function moderators(tx: Tx) {
 		.innerJoin(rolePermissions, eq(rolePermissions.roleId, membershipRoles.roleId))
 		.where(
 			and(
-				eq(rolePermissions.permission, 'chat.moderate'),
+				eq(rolePermissions.permission, permission),
 				eq(rolePermissions.scope, 'all'),
 				eq(memberships.status, 'active')
 			)
@@ -659,35 +897,32 @@ async function moderators(tx: Tx) {
 }
 
 export async function reportMessage(m: Member, channelId: string, messageId: string) {
-	if (!z.uuid().safeParse(messageId).success) throw missing();
+	const id = lower.safeParse(messageId);
+	if (!id.success) throw missing();
 	const limit = await hitOrLocal('chat-report', m.access.membershipId, CHAT.reportsPerHour, 3_600_000);
 	if (!limit.ok) throw new AppError('rate_limited', 'You have reported a lot of messages. Try again later.', 429);
 	const mails = await withTenant(userCtx(m), async (tx) => {
 		if (!(await chatOn(tx))) throw missing();
+		const me = m.access.membershipId;
 		const { channel: c, seat } = await seatFor(tx, m.access, channelId);
-		const floor = floorFor(c, seat);
-		const [msg] = await tx
-			.select({ id: chatMessages.id, author: chatMessages.authorMembershipId, body: chatMessages.body })
-			.from(chatMessages)
-			.where(
-				and(
-					eq(chatMessages.id, messageId),
-					eq(chatMessages.channelId, c.id),
-					floor ? gte(chatMessages.createdAt, floor) : undefined
-				)
-			);
-		if (!msg) throw new AppError('not_found', 'That message does not exist.', 404);
-		if (msg.author === m.access.membershipId)
-			throw new AppError('forbidden', 'You cannot report your own message.', 403);
-		const first = await redis()
-			.set(rkey('chat-report', m.access.membershipId, msg.id), '1', 'EX', CHAT.reportDays * 86_400, 'NX')
-			.catch(() => 'OK');
-		if (first !== 'OK') return [];
+		const msg = await messageIn(tx, c, seat, id.data);
+		if (msg.deletedAt) throw new AppError('not_found', 'That message does not exist.', 404);
+		if (msg.authorMembershipId === me) throw new AppError('forbidden', 'You cannot report your own message.', 403);
+		const [fresh] = await tx
+			.insert(chatReports)
+			.values({ tenantId: m.tenant.id, messageId: msg.id, reporterMembershipId: me })
+			.onConflictDoUpdate({
+				target: [chatReports.tenantId, chatReports.messageId, chatReports.reporterMembershipId],
+				set: { resolvedAt: null, resolvedByUserId: null, outcome: null, createdAt: now() },
+				setWhere: sql`${chatReports.resolvedAt} < ${sinceDate(msg.editedAt ?? new Date(0))}`
+			})
+			.returning({ id: chatReports.id });
+		if (!fresh) return [];
 		await auditEvent(tx, userCtx(m), 'chat_messages', msg.id, 'chat.report', {
 			channel: c.id,
 			excerpt: msg.body.slice(0, 200)
 		});
-		const to = (await moderators(tx)).filter((id) => id !== m.access.membershipId);
+		const to = (await holders(tx, 'chat.moderate')).filter((x) => x !== me);
 		return notify(
 			tx,
 			m.tenant.id,
@@ -695,15 +930,11 @@ export async function reportMessage(m: Member, channelId: string, messageId: str
 			{
 				category: 'chat',
 				title: 'A chat message was reported',
-				body: 'Someone reported a chat message. The audit log shows the conversation, the message and an excerpt.'
+				body: 'Someone reported a chat message. Open Chat reports to review it.',
+				link: 'chat/reports'
 			},
 			m.tenant.slug
 		);
-	}).catch(async (err) => {
-		await redis()
-			.del(rkey('chat-report', m.access.membershipId, messageId.toLowerCase()))
-			.catch(() => undefined);
-		throw err;
 	});
 	await sendAll(mails);
 }
@@ -712,14 +943,16 @@ export const chatAttachments: AttachmentRules = {
 	async canRead(tx, access, messageId) {
 		if (!(await chatOn(tx))) return false;
 		const [msg] = await tx
-			.select({ channelId: chatMessages.channelId, at: chatMessages.createdAt, deleted: chatMessages.deletedAt })
+			.select({ channelId: chatMessages.channelId, deleted: chatMessages.deletedAt })
 			.from(chatMessages)
 			.where(eq(chatMessages.id, messageId));
 		if (!msg || msg.deleted) return false;
 		const seat = await seatFor(tx, access, msg.channelId).catch(() => null);
 		if (!seat) return false;
-		const floor = floorFor(seat.channel, seat.seat);
-		return !floor || msg.at >= floor;
+		return messageIn(tx, seat.channel, seat.seat, messageId).then(
+			() => true,
+			() => false
+		);
 	},
 	async canEdit() {
 		return false;
@@ -729,7 +962,7 @@ export const chatAttachments: AttachmentRules = {
 export const memberChannels = (access: Access) =>
 	sql`${chatMessages.channelId} in (select cm.channel_id from chat_members cm join chat_channels cc on cc.id = cm.channel_id
 		where cm.membership_id = ${access.membershipId}::uuid and ${belongs('cm', 'cc')}
-			and (cc.kind not in ('private', 'group') or ${chatMessages.createdAt} >= cm.created_at))
+			and (cc.kind not in ('private', 'group') or ${threadAfter('chat_messages', sql.raw('cm.created_at'))}))
 		and ${chatMessages.deletedAt} is null`;
 
 export async function seatedChannels(tx: Tx, membershipIds: string[]) {
@@ -749,7 +982,7 @@ export async function missedChannels(tx: Tx, membershipId: string, since: Date) 
 			select floor(extract(epoch from max(m.created_at)) * 1000)::bigint as at from chat_messages m
 			where m.tenant_id = cm.tenant_id and m.channel_id = cm.channel_id and m.deleted_at is null
 				and m.created_at >= ${since.toISOString()}::timestamptz
-				and (cc.kind not in ('private', 'group') or m.created_at >= cm.created_at)
+				and (cc.kind not in ('private', 'group') or ${threadAfter('m', sql.raw('cm.created_at'))})
 		) x
 		where cm.membership_id = ${membershipId}::uuid and ${belongs('cm', 'cc')} and x.at is not null`);
 }

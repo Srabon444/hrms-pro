@@ -3,8 +3,11 @@ import { CHAT_LIVE } from '#lib/chat-live.ts';
 import {
 	addMembers,
 	channelPage,
+	editMessage,
 	joinChannel,
 	leaveChannel,
+	reactMessage,
+	removeMessage,
 	reportMessage,
 	sendMessage,
 	setMuted
@@ -19,7 +22,10 @@ export const load: PageServerLoad = async ({ locals, params, url, depends }) => 
 	depends(CHAT_LIVE);
 	const m = await requireModule(locals, 'chat');
 	try {
-		return await channelPage(m, params.channelId, url.searchParams.get('before'));
+		return await channelPage(m, params.channelId, {
+			before: url.searchParams.get('before'),
+			thread: url.searchParams.get('thread')
+		});
 	} catch (err) {
 		const f = actionError(err, locals.requestId);
 		error(f.status, f.data.message);
@@ -47,10 +53,25 @@ export const actions: Actions = {
 			sendMessage(
 				m,
 				id,
-				{ body: String(data.get('body') ?? ''), mentions: data.getAll('mentions').map(String) },
+				{
+					body: String(data.get('body') ?? ''),
+					mentions: data.getAll('mentions').map(String),
+					parent: String(data.get('parent') ?? '')
+				},
 				pickFiles(data)
 			),
 		'Sent.'
+	),
+	edit: act(
+		(m, id, data) =>
+			editMessage(m, id, { messageId: String(data.get('messageId') ?? ''), body: String(data.get('body') ?? '') }),
+		'Saved.'
+	),
+	remove: act((m, id, data) => removeMessage(m, id, String(data.get('messageId') ?? '')), 'Message removed.'),
+	react: act(
+		(m, id, data) =>
+			reactMessage(m, id, { messageId: String(data.get('messageId') ?? ''), emoji: String(data.get('emoji') ?? '') }),
+		'Saved.'
 	),
 	join: act((m, id) => joinChannel(m, id), 'You joined the channel.'),
 	add: act((m, id, data) => addMembers(m, id, { members: data.getAll('members').map(String) }), 'People added.'),
