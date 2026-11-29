@@ -7,7 +7,14 @@ import { authPool, closePools } from './lib/server/db';
 import { migrateDatabase } from './lib/server/db/migrate';
 import { tenants, users } from './lib/server/db/schema';
 import { instanceIdentity } from './lib/server/instance';
-import { entitlements, installLicence, licenceSchema, readLicence, signLicence } from './lib/server/licence';
+import {
+	assertReleaseCovered,
+	entitlements,
+	installLicence,
+	licenceSchema,
+	readLicence,
+	signLicence
+} from './lib/server/licence';
 import { testKeysLoaded } from './lib/server/licence-test-hook';
 import { inviteLink } from './lib/server/invitations';
 import { log } from './lib/server/log';
@@ -64,7 +71,9 @@ async function install(file: string) {
 const commands: Record<string, (args: string[]) => Promise<void>> = {
 	async migrate(args) {
 		const licence = flag(args, 'licence');
-		if (licence) readLicence(readFileSync(licence, 'utf8'));
+		const incoming = licence ? readFileSync(licence, 'utf8') : null;
+		if (incoming) readLicence(incoming);
+		await assertReleaseCovered(incoming);
 		await migrateDatabase();
 		await ensureBucket();
 		for (const t of await authPool().db.select({ id: tenants.id, slug: tenants.slug }).from(tenants)) {

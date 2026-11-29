@@ -31,6 +31,8 @@ import {
 } from '../../src/lib/server/sso';
 import { listUserTenants, resolveTenantAccess } from '../../src/lib/server/tenancy/resolve';
 import { systemCtx, withTenant } from '../../src/lib/server/tenancy';
+import { FEATURES } from '../../src/lib/server/licence';
+import { withLicence } from '../licence';
 import { createTenant, createUser, TEST_LOCALE } from './helpers';
 
 type Member = ReturnType<typeof requireMember>;
@@ -262,6 +264,14 @@ describe('signing in with a company account', () => {
 		const ttl = await r.ttl(rkey('sso', sha256(f.state)));
 		expect(ttl).toBeGreaterThan(SSO_STATE_SECONDS - 10);
 		expect(await r.get(rkey('sso', sha256(f.state)))).not.toContain(f.started.bind);
+	});
+
+	it('is off when the licence does not include company sign-in', async () => {
+		const f = await signIn(tenant);
+		await withLicence({ features: FEATURES.filter((x) => x !== 'sso') }, async () => {
+			expect(await code(startSso({ tenantId: tenant.id, next: '/' }))).toBe('sso_off');
+			expect(await code(f.finish())).toBe('sso_off');
+		});
 	});
 
 	it('refuses a foreign browser, a replayed state and a bad token', async () => {

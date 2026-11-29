@@ -21,6 +21,7 @@ import {
 	shifts
 } from '../db/schema';
 import { AppError } from '../errors';
+import { hasFeature } from '../licence';
 import { eventFields, visibleTo } from '../events';
 import { log } from '../log';
 import { modulesOn } from '../modules';
@@ -331,6 +332,8 @@ export async function apiRequest(request: Request, path: string, ip: string): Pr
 	);
 	const holder = row ? await activeHolder(found, row.membershipId) : null;
 	if (!holder || !row) return failed();
+	if (!(await hasFeature(holder.tenantId, 'api')))
+		return problem(403, 'not_licensed', 'Your licence does not include the API.');
 	const limited = await hitOrLocal('api-key', found.id, API_PER_KEY_MIN, 60_000);
 	if (!limited.ok)
 		return problem(429, 'rate_limited', 'Too many requests for this key.', {

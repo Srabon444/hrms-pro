@@ -11,7 +11,9 @@ export const LOCK = {
 	letters: 8,
 	calendarFeed: 9,
 	scim: 10,
-	survey: 11
+	survey: 11,
+	seats: 12,
+	tenants: 13
 } as const;
 
 export const advisoryLock = (tx: Tx, ns: (typeof LOCK)[keyof typeof LOCK], key: string) =>

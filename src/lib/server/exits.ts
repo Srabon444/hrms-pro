@@ -19,6 +19,7 @@ import {
 } from './db/schema';
 import { lockEmployee, text } from './employees';
 import { AppError } from './errors';
+import { assertSeats, lockSeats } from './licence';
 import { tenantToday } from './lifecycle';
 import { closeStreams } from './live-bus';
 import { log } from './log';
@@ -239,12 +240,14 @@ const rehireSchema = z.object({ joinDate: z.iso.date('Enter the new join date.')
 export async function rehire(m: Member, employeeId: string, raw: Record<string, string>) {
 	const { joinDate } = rehireSchema.parse(raw);
 	await withTenant(userCtx(m), async (tx) => {
+		await lockSeats(tx, m.tenant.id);
 		const e = await lockEmployee(tx, m.access, employeeId);
 		if (!inScope(await resolveScope(tx, m.access, 'employee.create'), e.id))
 			throw new AppError('forbidden', 'You cannot rehire this person.', 403);
 		if (e.status !== 'exited') throw new AppError('not_exited', 'Only people who have left can be rehired.', 409);
 		if (e.exitDate && joinDate <= e.exitDate)
 			throw new AppError('before_exit', 'The new join date must be after their last day.', 400);
+		await assertSeats(tx, m.tenant.id, 1);
 		await tx
 			.update(employees)
 			.set({

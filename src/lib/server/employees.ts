@@ -21,6 +21,7 @@ import { containsPattern } from './db/like';
 import { startChecklists } from './checklists';
 import { accrue } from './leave';
 import { AppError } from './errors';
+import { assertSeats } from './licence';
 import { advisoryLock, LOCK } from './locks';
 import { notify, sendAll } from './notifications';
 import type { Access } from './rbac/access';
@@ -202,6 +203,7 @@ async function insertEmployees(
 	access: Access,
 	people: { id: string; form: EmployeeForm; line?: number }[]
 ): Promise<string[]> {
+	await assertSeats(tx, tenantId, people.length);
 	const codes = await nextCodes(tx, tenantId, people.length);
 	const rows = people.map(({ id, form }, i) => ({
 		id,

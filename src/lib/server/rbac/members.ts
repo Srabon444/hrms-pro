@@ -6,7 +6,7 @@ import { emailSchema } from '../auth/users';
 import { now } from '../clock';
 import { employees, invitations, membershipRoles, memberships, rolePermissions, roles } from '../db/schema';
 import { AppError } from '../errors';
-import { assertWritable } from '../licence';
+import { assertSeats, assertWritable, lockSeats } from '../licence';
 import { createInvitation, invitationMail } from '../invitations';
 import { closeStreams } from '../live-bus';
 import { sendMail, type Mail } from '../mail';
@@ -170,14 +170,16 @@ export async function inviteMember(
 		const wanted = await rolesWithGrants(tx, roleIds);
 		if (wanted.length !== roleIds.length) throw new AppError('role_not_found', 'One or more roles do not exist.');
 		assertCanHandOut(actor.access, wanted);
-		const [existing] = await tx.execute<{ id: string; status: string }>(
-			sql`select membership_id as id, membership_status as status from tenant_users where email = ${email}`
+		const [existing] = await tx.execute<{ id: string; status: string; employeeId: string | null }>(
+			sql`select membership_id as id, membership_status as status, employee_id as "employeeId"
+				from tenant_users where email = ${email}`
 		);
 		if (existing?.status === 'active') throw new AppError('already_member', 'That person is already a member.', 409);
 		if (existing?.status === 'ex_employee')
 			throw new AppError('ex_employee', 'Former employees are managed through the exit process.', 409);
 		if (existing)
 			assertCanHandOut(actor.access, await rolesWithGrants(tx, (await loadTarget(tx, actor, existing.id)).roleIds));
+		if (!employeeId && !existing?.employeeId) await assertSeats(tx, actor.tenant.id, 1);
 		if (employeeId) await claimEmployee(tx, actor.access, employeeId, null);
 		return createInvitation(tx, {
 			tenantId: actor.tenant.id,
@@ -246,12 +248,14 @@ export async function setMemberStatus(
 ): Promise<void> {
 	if (status === 'active') await assertWritable(actor.ctx.tenantId);
 	await withTenant(actor.ctx, async (tx) => {
+		if (status === 'active') await lockSeats(tx, actor.ctx.tenantId);
 		const ownerRoleId = await lockOwnerRole(tx);
 		const target = await loadTarget(tx, actor, membershipId);
 		if (target.status === 'ex_employee')
 			throw new AppError('ex_employee', 'Former employees are managed through the exit process.', 409);
 		if (target.status === 'active' && status === 'active') return;
 		assertCanHandOut(actor.access, await rolesWithGrants(tx, target.roleIds));
+		if (status === 'active' && !target.employeeId) await assertSeats(tx, actor.ctx.tenantId, 1);
 		if (
 			status === 'disabled' &&
 			target.roleIds.includes(ownerRoleId) &&
@@ -272,6 +276,7 @@ export async function setMemberStatus(
 export async function linkEmployee(actor: Actor, membershipId: string, employeeId: string | null): Promise<void> {
 	const wanted = optionalId.parse(employeeId);
 	await withTenant(actor.ctx, async (tx) => {
+		if (!wanted) await lockSeats(tx, actor.ctx.tenantId);
 		const target = await loadTarget(tx, actor, membershipId);
 		if (target.status === 'ex_employee')
 			throw new AppError('ex_employee', 'Former employees are managed through the exit process.', 409);
@@ -279,6 +284,7 @@ export async function linkEmployee(actor: Actor, membershipId: string, employeeI
 		assertCanHandOut(actor.access, await rolesWithGrants(tx, target.roleIds));
 		if (target.employeeId) await assertEmployeeInScope(tx, actor.access, target.employeeId);
 		if (wanted) await claimEmployee(tx, actor.access, wanted, membershipId);
+		else if (target.status === 'active') await assertSeats(tx, actor.ctx.tenantId, 1);
 		await tx.update(memberships).set({ employeeId: wanted }).where(eq(memberships.id, membershipId));
 	});
 }

@@ -73,6 +73,14 @@ describe('licence documents', () => {
 	});
 });
 
+describe('release date', () => {
+	it('is a real day that is not in the future', () => {
+		expect(RELEASED_ON).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		expect(new Date(`${RELEASED_ON}T00:00:00Z`).toISOString().slice(0, 10)).toBe(RELEASED_ON);
+		expect(RELEASED_ON <= new Date(Date.now() + DAY).toISOString().slice(0, 10)).toBe(true);
+	});
+});
+
 describe('licence state', () => {
 	it('is active inside the window, grace after expiry, restricted after grace', () => {
 		expect(run([lic()])).toMatchObject({ state: 'active', reasons: [] });
