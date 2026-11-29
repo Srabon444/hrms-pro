@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { config } from '../config';
+import { ensureInstance } from '../instance';
 import { ownerPool } from './index';
 
 const root = (rel: string) => fileURLToPath(new URL(`../../../../${rel}`, import.meta.url));
@@ -27,4 +28,5 @@ export async function migrateDatabase(): Promise<void> {
 	await migrate(ownerPool().db, { migrationsFolder: root('drizzle') });
 	await runSqlFile('scripts/registry.sql');
 	await runSqlFile('scripts/post-migrate.sql');
+	await ensureInstance();
 }

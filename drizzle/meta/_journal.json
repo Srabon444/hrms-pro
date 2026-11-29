@@ -701,6 +701,13 @@
       "when": 1795917189839,
       "tag": "0099_record_discussions",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1795920880815,
+      "tag": "0100_instance_identity",
+      "breakpoints": true
     }
   ]
 }

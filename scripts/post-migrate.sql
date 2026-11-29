@@ -226,6 +226,8 @@ revoke all on public.tenants, public.users, public.sessions, public.password_res
 grant select, insert, update on public.tenants to hrms_auth;
 grant select, insert, update, delete on public.users, public.sessions, public.password_resets to hrms_auth;
 grant select, insert on public.platform_audit to hrms_auth;
+revoke all on public.instance from public, hrms_app, hrms_auth;
+grant select on public.instance to hrms_auth;
 revoke all on public.audit_registry, public.owner_row_tables from public, hrms_app, hrms_auth;
 grant select on public.audit_registry to hrms_app;
 
@@ -357,6 +359,18 @@ end $$;
 
 revoke all on function public.public_token_lookup(text, text) from public;
 grant execute on function public.public_token_lookup(text, text) to hrms_auth;
+
+create or replace function public.licence_usage(p_tenant uuid) returns table (tenants int, seats int)
+language sql stable security definer
+set search_path = pg_catalog, public, pg_temp
+as $$
+	select (select count(*)::int from public.tenants t where t.status = 'active' and (p_tenant is null or t.id = p_tenant)),
+		(select count(*)::int from public.employees e where e.status <> 'exited' and (p_tenant is null or e.tenant_id = p_tenant))
+		+ (select count(*)::int from public.memberships m
+			where m.status = 'active' and m.employee_id is null and (p_tenant is null or m.tenant_id = p_tenant))
+$$;
+revoke all on function public.licence_usage(uuid) from public;
+grant execute on function public.licence_usage(uuid) to hrms_auth;
 
 create or replace function public.revoke_user_calendar_feeds(p_user_id uuid) returns integer
 language plpgsql security definer

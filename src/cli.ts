@@ -5,6 +5,7 @@ import { createUser, findUserByEmail } from './lib/server/auth/users';
 import { authPool, closePools } from './lib/server/db';
 import { migrateDatabase } from './lib/server/db/migrate';
 import { tenants, users } from './lib/server/db/schema';
+import { instanceIdentity } from './lib/server/instance';
 import { inviteLink } from './lib/server/invitations';
 import { log } from './lib/server/log';
 import { DEMO_LOCALE, seedDemo } from './lib/server/demo-seed';
@@ -53,6 +54,13 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
 			if (changed.added || changed.removed) log.info({ tenant: t.slug, ...changed }, 'system roles synced');
 		}
 		log.info('migrations applied');
+	},
+
+	async 'licence-info'() {
+		const me = await instanceIdentity();
+		process.stdout.write(
+			`instance id: ${me.instanceId}\nactive organisations: ${me.tenants}\nseats in use: ${me.seats}\nrequest code: ${me.requestCode}\n`
+		);
 	},
 
 	async 'create-platform-admin'([email, ...name]) {
