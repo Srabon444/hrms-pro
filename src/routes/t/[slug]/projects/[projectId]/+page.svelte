@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Attachments from '#lib/components/Attachments.svelte';
+	import Discussion from '#lib/components/Discussion.svelte';
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Field from '#lib/components/ui/Field.svelte';
@@ -104,3 +105,7 @@
 {#if data.attachments && (data.attachments.canEdit || data.attachments.files.length)}
 	<Attachments slug={data.tenant.slug} attachments={data.attachments} {form} title="Documents" />
 {/if}
+
+<div class="max-w-4xl">
+	<Discussion discussion={data.discussion} {form} refresh={`/t/${data.tenant.slug}/projects/${p.id}#discussion`} />
+</div>

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import AiAssist from '#lib/components/AiAssist.svelte';
+	import Discussion from '#lib/components/Discussion.svelte';
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import { money, taka, unit } from '#lib/money.ts';
@@ -12,6 +13,9 @@
 	const input = 'input px-2 py-1';
 	const base = $derived(`/t/${data.tenant.slug}/expenses`);
 	let rows = $state(1);
+	const discussed = $derived(
+		data.discussion && [...b.mine, ...b.toApprove, ...b.toPay].find((c) => c.id === data.discussion?.recordId)
+	);
 	const statusLabel: Record<string, string> = {
 		submitted: 'Waiting for approval',
 		approved: 'Approved',
@@ -34,6 +38,11 @@
 			</li>
 		{/each}
 	</ul>
+	{#if data.discussOn}
+		<a class="text-sm text-brand-700 underline" href={`${base}?discuss=${claim.id}#discussion`}>
+			Discuss {claim.title}
+		</a>
+	{/if}
 {/snippet}
 
 <h1 class="page-title">Expenses</h1>
@@ -41,6 +50,16 @@
 <div class="mt-4 max-w-4xl space-y-2">
 	<Alert message={form?.message} />
 	{#if form && 'done' in form}<Alert tone="info" message={form.done} />{/if}
+</div>
+
+<div class="max-w-4xl">
+	<Discussion
+		discussion={data.discussion}
+		{form}
+		refresh={`${base}?discuss=${data.discussion?.recordId}#discussion`}
+		q={`&discuss=${data.discussion?.recordId}`}
+		title={discussed ? `Discussion: ${discussed.title}` : 'Expense claim discussion'}
+	/>
 </div>
 
 {#if b.toApprove.length}

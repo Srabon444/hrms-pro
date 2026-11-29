@@ -51,7 +51,7 @@ export const CHAT = {
 	reactsPerMinute: 60,
 	editsPerMinute: 30
 };
-const FORMER = 'Former employee';
+export const FORMER = 'Former employee';
 const SYNCED_LIST = CHAT_SYNCED.map((k) => `'${k}'`).join(',');
 const SYNCED = sql.raw(SYNCED_LIST);
 const lower = z.uuid().transform((v) => v.toLowerCase());
@@ -75,7 +75,7 @@ const belongs = (m: string, c: string) =>
 	or (${c}.kind = 'onboarding' and exists (select 1 from membership_roles mr join roles r on r.id = mr.role_id
 		where mr.membership_id = ${m}.membership_id and r.key in ('owner', 'hr_admin'))))`);
 
-async function chatOn(tx: Tx) {
+export async function chatOn(tx: Tx) {
 	return moduleOn(await moduleOverrides(tx), 'chat');
 }
 
@@ -252,7 +252,7 @@ const floorFor = (c: Channel, seat: Seat | null) =>
 const dmOther = (c: { kind: string; sourceKey: string | null }, me: string) =>
 	c.kind === 'dm' ? (c.sourceKey?.split(':').find((id) => id !== me) ?? null) : null;
 
-async function liveNames(tx: Tx, ids: string[]) {
+export async function liveNames(tx: Tx, ids: string[]) {
 	if (!ids.length) return new Map<string, string>();
 	const rows = await tx.execute<{ id: string; name: string }>(
 		sql`select membership_id as id, name from tenant_users where membership_id in ${ids}
@@ -628,7 +628,7 @@ export async function channelPage(
 	});
 }
 
-const bodySchema = z
+export const bodySchema = z
 	.string()
 	.transform((v) => v.replaceAll('\r\n', '\n').trim())
 	.pipe(

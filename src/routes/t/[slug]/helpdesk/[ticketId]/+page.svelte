@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Attachments from '#lib/components/Attachments.svelte';
+	import Discussion from '#lib/components/Discussion.svelte';
 	import AiAssist from '#lib/components/AiAssist.svelte';
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -141,3 +142,12 @@
 		</form>
 	{/if}
 </section>
+
+<div class="max-w-4xl">
+	<Discussion
+		discussion={data.discussion}
+		{form}
+		refresh={`/t/${data.tenant.slug}/helpdesk/${t.id}#discussion`}
+		title="Team discussion"
+	/>
+</div>

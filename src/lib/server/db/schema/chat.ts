@@ -2,6 +2,10 @@ import { sql } from 'drizzle-orm';
 import { boolean, check, date, index, pgTable, text, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { citext, tenantBase, tenantKey, tfk, trigramIndex, tstz } from './_helpers';
 import { memberships } from './core';
+import { expenseClaims } from './expense';
+import { tickets } from './helpdesk';
+import { projects } from './projects';
+import { candidates } from './recruitment';
 
 export const CHAT_KINDS = [
 	'dm',
@@ -19,6 +23,7 @@ export const CHAT_ROLES = ['member', 'admin'] as const;
 export const CHAT_EMOJI = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '✅'] as const;
 export const CHAT_REPORT_OUTCOMES = ['removed', 'dismissed'] as const;
 export const CHAT_EXPORT_STATUSES = ['pending', 'approved', 'rejected'] as const;
+export const DISCUSSION_TYPES = ['ticket', 'project', 'candidate', 'expense'] as const;
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(','));
 
@@ -30,11 +35,31 @@ export const chatChannels = pgTable(
 		name: citext(),
 		sourceKey: text(),
 		createdByMembershipId: uuid(),
-		archivedAt: tstz()
+		archivedAt: tstz(),
+		ticketId: uuid(),
+		projectId: uuid(),
+		candidateId: uuid(),
+		expenseClaimId: uuid()
 	},
 	(t) => [
 		tenantKey('chat_channels', t),
 		tfk('chat_channels_creator_fk', t, t.createdByMembershipId, memberships, 'cascade'),
+		tfk('chat_channels_ticket_fk', t, t.ticketId, tickets, 'cascade'),
+		tfk('chat_channels_project_fk', t, t.projectId, projects, 'cascade'),
+		tfk('chat_channels_candidate_fk', t, t.candidateId, candidates, 'cascade'),
+		tfk('chat_channels_expense_fk', t, t.expenseClaimId, expenseClaims, 'cascade'),
+		index('chat_channels_ticket_idx')
+			.on(t.tenantId, t.ticketId)
+			.where(sql`${t.ticketId} is not null`),
+		index('chat_channels_project_idx')
+			.on(t.tenantId, t.projectId)
+			.where(sql`${t.projectId} is not null`),
+		index('chat_channels_candidate_idx')
+			.on(t.tenantId, t.candidateId)
+			.where(sql`${t.candidateId} is not null`),
+		index('chat_channels_expense_idx')
+			.on(t.tenantId, t.expenseClaimId)
+			.where(sql`${t.expenseClaimId} is not null`),
 		unique('chat_channels_source_uq').on(t.tenantId, t.kind, t.sourceKey),
 		uniqueIndex('chat_channels_name_uq')
 			.on(t.tenantId, t.name)
@@ -44,6 +69,10 @@ export const chatChannels = pgTable(
 		check(
 			'chat_channels_source_ck',
 			sql`(${t.kind} in (${list([...CHAT_SYNCED, 'dm', 'record'])})) = (${t.sourceKey} is not null)`
+		),
+		check(
+			'chat_channels_record_ck',
+			sql`(${t.kind} = 'record') = (num_nonnulls(${t.ticketId}, ${t.projectId}, ${t.candidateId}, ${t.expenseClaimId}) = 1)`
 		)
 	]
 );

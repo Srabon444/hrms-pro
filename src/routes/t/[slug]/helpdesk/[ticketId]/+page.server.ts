@@ -1,6 +1,8 @@
 import { error, fail } from '@sveltejs/kit';
 import { z } from 'zod';
 import { commentOnTicket, requesterAction, ticketView, updateTicket } from '#lib/server/helpdesk.ts';
+import { discussionActions } from '#lib/server/http/discussion.ts';
+import { discussionFor } from '#lib/server/discussions.ts';
 import { listFiles } from '#lib/server/attachments.ts';
 import { attachmentAction, pickFiles } from '#lib/server/http/attachments.ts';
 import { formFields } from '#lib/server/http/employee-form.ts';
@@ -13,12 +15,13 @@ import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, params }) => {
 	const m = requireMember(locals);
-	const { view, attachments } = await withTenant(userCtx(m), async (tx) => ({
+	const { view, attachments, discussion } = await withTenant(userCtx(m), async (tx) => ({
 		view: await ticketView(tx, m.access, params.ticketId),
-		attachments: await listFiles(tx, m.access, 'ticket', params.ticketId)
+		attachments: await listFiles(tx, m.access, 'ticket', params.ticketId),
+		discussion: await discussionFor(tx, m.access, 'ticket', params.ticketId)
 	}));
 	if (!view) error(404, 'That ticket does not exist.');
-	return { view, attachments };
+	return { view, attachments, discussion };
 };
 
 const act =
@@ -41,6 +44,7 @@ const act =
 	};
 
 export const actions: Actions = {
+	...discussionActions('ticket', (e) => e.params.ticketId ?? ''),
 	update: act(updateTicket, 'Ticket updated.'),
 	comment: act(commentOnTicket, 'Comment added.'),
 	requester: act(requesterAction, 'Ticket updated.'),

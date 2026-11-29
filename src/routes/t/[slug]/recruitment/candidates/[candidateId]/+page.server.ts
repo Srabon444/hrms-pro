@@ -1,5 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import { z } from 'zod';
+import { discussionActions } from '#lib/server/http/discussion.ts';
+import { discussionFor } from '#lib/server/discussions.ts';
 import { AppError } from '#lib/server/errors.ts';
 import { formFields } from '#lib/server/http/employee-form.ts';
 import { attachmentAction } from '#lib/server/http/attachments.ts';
@@ -31,7 +33,8 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 				interviewers: canManage ? await interviewerChoices(tx) : [],
 				canManage,
 				canHire: can(m.access, 'employee.create'),
-				canInvite: can(m.access, 'user.manage')
+				canInvite: can(m.access, 'user.manage'),
+				discussion: await discussionFor(tx, m.access, 'candidate', params.candidateId)
 			};
 		});
 	} catch (err) {
@@ -44,6 +47,7 @@ const fail400 = (err: unknown, requestId: string) =>
 	err instanceof z.ZodError ? fail(400, { message: err.issues[0].message }) : actionError(err, requestId);
 
 export const actions: Actions = {
+	...discussionActions('candidate', (e) => e.params.candidateId ?? ''),
 	files: async ({ request, locals, params }) => {
 		const m = requirePerm(locals, 'recruitment.manage');
 		return attachmentAction(m, await request.formData(), 'candidate', params.candidateId, locals.requestId);
