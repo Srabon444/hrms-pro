@@ -37,7 +37,7 @@ import {
 	WEBHOOK_MAX_ENDPOINTS,
 	type Sender
 } from '../../src/lib/server/webhooks';
-import { FEATURES } from '../../src/lib/server/licence';
+import { FEATURES, jobTenants } from '../../src/lib/server/licence';
 import { withLicence } from '../licence';
 import { createTenant, createUser, TEST_LOCALE } from './helpers';
 
@@ -527,7 +527,7 @@ describe('hourly sweep', () => {
 				.where(eq(webhookDeliveries.id, old.id));
 		});
 		await queue('webhooks').remove(`wh-${stuck.id}-2`);
-		await runWebhooks();
+		await runWebhooks(await jobTenants());
 		expect((await deliveriesFor(hook.id)).map((d) => d.id)).toEqual([stuck.id]);
 		expect((await queue('webhooks').getJob(`wh-${stuck.id}-2`))?.data.attempt).toBe(2);
 	});

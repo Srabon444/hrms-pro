@@ -2,6 +2,7 @@ import { deflateRawSync, deflateSync } from 'node:zlib';
 import PDFDocument from 'pdfkit';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { jobTenants } from '../../src/lib/server/licence';
 import { saveAi } from '../../src/lib/server/ai/settings';
 import { closePools, ownerPool } from '../../src/lib/server/db';
 import { memberships } from '../../src/lib/server/db/schema';
@@ -214,7 +215,7 @@ describe('CV text', () => {
 		expect(await textOf('candidate_id', id)).toMatchObject({ status: 'failed', attempts: 0, last_error: 'disabled' });
 		await aiOn(true);
 		await queue('file-text').remove(`ft-${a.id}-c-${id}`);
-		await reconcileFileTexts();
+		await reconcileFileTexts(await jobTenants());
 		expect(await queue('file-text').getJob(`ft-${a.id}-c-${id}`)).toBeTruthy();
 		await extractFileText({ tenantId: a.id, candidateId: id });
 		expect(await textOf('candidate_id', id)).toMatchObject({
@@ -281,7 +282,7 @@ describe('CV text', () => {
 		});
 		await sql()`update file_texts set next_retry_at = now() - interval '1 minute' where candidate_id = ${bomb}`;
 		await queue('file-text').remove(`ft-${a.id}-c-${bomb}`);
-		await reconcileFileTexts();
+		await reconcileFileTexts(await jobTenants());
 		expect(await queue('file-text').getJob(`ft-${a.id}-c-${bomb}`)).toBeUndefined();
 	});
 

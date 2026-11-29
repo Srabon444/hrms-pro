@@ -4,7 +4,6 @@ import { zonedInstant } from './attendance-day';
 import { auditEvent } from './audit';
 import { now } from './clock';
 import { addDays, dateIn } from './dates';
-import { authPool } from './db';
 import {
 	employees,
 	holidays,
@@ -13,7 +12,6 @@ import {
 	mealOrders,
 	mealTypePrices,
 	mealTypes,
-	tenants,
 	tenantSettings
 } from './db/schema';
 import { AppError } from './errors';
@@ -22,6 +20,7 @@ import { userCtx, type Access, type requireMember } from './rbac/access';
 import { inScope, resolveScope, scopeWhere } from './rbac/scope';
 import { workingRest } from './rest-days';
 import { systemCtx, withTenant, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 type Status = 'ordered' | 'opted_out' | 'auto_off';
@@ -364,8 +363,7 @@ export async function runMealDays(tenantId: string) {
 	});
 }
 
-export async function runMeals() {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function runMeals(list: JobTenant[]) {
 	for (const t of list)
 		await runMealDays(t.id).catch((err) =>
 			log.error({ tenantId: t.id, err: (err as Error).message }, 'meal days failed')

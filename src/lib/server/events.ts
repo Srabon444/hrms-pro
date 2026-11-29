@@ -3,17 +3,7 @@ import { z } from 'zod';
 import { moduleOn } from '../modules';
 import { audienceFilter } from './announcements';
 import { addDays } from './dates';
-import { authPool } from './db';
-import {
-	branches,
-	departments,
-	EVENT_AUDIENCES,
-	eventRsvps,
-	events,
-	memberships,
-	RSVP_RESPONSES,
-	tenants
-} from './db/schema';
+import { branches, departments, EVENT_AUDIENCES, eventRsvps, events, memberships, RSVP_RESPONSES } from './db/schema';
 import { AppError } from './errors';
 import { claimDay, tenantToday } from './lifecycle';
 import { log } from './log';
@@ -21,6 +11,7 @@ import { moduleOverrides } from './modules';
 import { notify, sendAll } from './notifications';
 import { scopesOf, userCtx, type Access, type requireMember } from './rbac/access';
 import { systemCtx, withTenant, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 
@@ -247,11 +238,7 @@ export async function remindEvents(tenantId: string, slug: string) {
 	await sendAll(mails);
 }
 
-export async function runEventReminders() {
-	const list = await authPool()
-		.db.select({ id: tenants.id, slug: tenants.slug })
-		.from(tenants)
-		.where(eq(tenants.status, 'active'));
+export async function runEventReminders(list: JobTenant[]) {
 	await list.reduce<Promise<void>>(
 		(prior, t) =>
 			prior.then(() =>

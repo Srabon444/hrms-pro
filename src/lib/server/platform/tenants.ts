@@ -123,7 +123,7 @@ export async function provisionTenant(
 			target: t.id,
 			meta: { slug: input.slug, ownerEmail: input.ownerEmail }
 		});
-	await sendMail(invitationMail(input.ownerEmail, input.name, invite));
+	await sendMail(invitationMail(input.ownerEmail, { id: t.id, name: input.name }, invite));
 	return { tenantId: t.id, slug: input.slug, invitationToken: invite.token };
 }
 

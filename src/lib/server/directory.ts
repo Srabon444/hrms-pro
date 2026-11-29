@@ -2,9 +2,8 @@ import { and, asc, count, eq, ilike, inArray, isNull, or, sql, type SQL } from '
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { moduleOn } from '../modules';
-import { authPool } from './db';
 import { containsPattern } from './db/like';
-import { branches, departments, designations, employees, memberships, tenants } from './db/schema';
+import { branches, departments, designations, employees, memberships } from './db/schema';
 import { log } from './log';
 import { moduleOverrides } from './modules';
 import { notify, sendAll } from './notifications';
@@ -12,6 +11,7 @@ import type { Access } from './rbac/access';
 import { inScope, resolveScope } from './rbac/scope';
 import { claimDay, tenantToday } from './lifecycle';
 import { systemCtx, withTenant, type TenantCtx, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 export const LISTED_STATUSES = ['probation', 'active', 'notice'] as const;
 export const DIRECTORY_PAGE_SIZE = 50;
@@ -256,11 +256,7 @@ export async function notifyCelebrations(tenantId: string, slug: string) {
 	await sendAll(mails);
 }
 
-export async function runCelebrations() {
-	const list = await authPool()
-		.db.select({ id: tenants.id, slug: tenants.slug })
-		.from(tenants)
-		.where(eq(tenants.status, 'active'));
+export async function runCelebrations(list: JobTenant[]) {
 	await list.reduce<Promise<void>>(
 		(prior, t) =>
 			prior.then(() =>

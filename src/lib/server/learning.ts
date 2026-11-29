@@ -7,7 +7,6 @@ import { requireActiveMember } from './audience';
 import { keyedMac } from './auth/crypto';
 import { now } from './clock';
 import { addDays } from './dates';
-import { authPool } from './db';
 import {
 	branches,
 	certifications,
@@ -23,7 +22,6 @@ import {
 	LESSON_KINDS,
 	lessonProgress,
 	quizQuestions,
-	tenants,
 	tenantSettings,
 	type QuizOption
 } from './db/schema';
@@ -39,6 +37,7 @@ import { centred, pdfDoc } from './pdf';
 import { can, userCtx, type Access, type requireMember } from './rbac/access';
 import { inScope, resolveScope, scopeWhere } from './rbac/scope';
 import { systemCtx, withTenant, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 
@@ -1201,11 +1200,7 @@ export async function learningDay(tenantId: string, slug: string): Promise<Mail[
 	});
 }
 
-export async function runLearning() {
-	const list = await authPool()
-		.db.select({ id: tenants.id, slug: tenants.slug })
-		.from(tenants)
-		.where(eq(tenants.status, 'active'));
+export async function runLearning(list: JobTenant[]) {
 	await list.reduce<Promise<void>>(
 		(prior, t) =>
 			prior.then(() =>

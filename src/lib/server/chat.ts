@@ -4,7 +4,6 @@ import { moduleOn } from '../modules';
 import { insertFiles, prepareFiles, type AttachmentRules } from './attachments';
 import { requireActiveMember } from './audience';
 import { auditEvent } from './audit';
-import { authPool } from './db';
 import {
 	chatChannels,
 	chatMembers,
@@ -15,8 +14,7 @@ import {
 	CHAT_SYNCED,
 	membershipRoles,
 	memberships,
-	rolePermissions,
-	tenants
+	rolePermissions
 } from './db/schema';
 import { now } from './clock';
 import { AppError } from './errors';
@@ -31,6 +29,7 @@ import { hitOrLocal } from './ratelimit';
 import { scopesOf, userCtx, type Access, type requireMember } from './rbac/access';
 import { redis, rkey } from './redis';
 import { systemCtx, withTenant, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 
@@ -169,8 +168,7 @@ export async function syncTenantChat(tenantId: string, force = false) {
 	});
 }
 
-export async function runChat() {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function runChat(list: JobTenant[]) {
 	await list.reduce<Promise<void>>(
 		(prior, t) =>
 			prior.then(() =>

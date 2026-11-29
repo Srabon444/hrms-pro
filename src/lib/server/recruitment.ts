@@ -9,7 +9,6 @@ import { discardFiles, dropFiles, filesFor } from './file-store';
 import { queueFileText } from './file-text';
 import { auditEvent } from './audit';
 import { now } from './clock';
-import { authPool } from './db';
 import { pgCode, UNIQUE_VIOLATION } from './db/errors';
 import {
 	CANDIDATE_SOURCES,
@@ -34,8 +33,7 @@ import {
 	referralRewards,
 	roles,
 	skills,
-	tenantSettings,
-	tenants
+	tenantSettings
 } from './db/schema';
 import { EMPLOYMENT_FIELDS, insertEmployee, PROFILE_FIELDS } from './employees';
 import { AppError } from './errors';
@@ -48,6 +46,7 @@ import { inScope, resolveScope } from './rbac/scope';
 import { sniffType } from './sniff';
 import { deleteObject, getObject, putObject } from './storage';
 import { systemCtx, withTenant, type TenantCtx, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 const RESUME_TYPES = new Set([
 	'application/pdf',
@@ -1067,8 +1066,7 @@ export async function purgeTenantCandidates(tenantId: string): Promise<number> {
 	return purged;
 }
 
-export async function purgeCandidates() {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function purgeCandidates(list: JobTenant[]) {
 	for (const t of list)
 		await purgeTenantCandidates(t.id).catch((err) =>
 			log.error({ tenantId: t.id, err: (err as Error).message }, 'candidate purge failed')

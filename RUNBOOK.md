@@ -143,7 +143,11 @@ licence.
   suite, module and feature is off until the identity is restored.
 - Modules: a module the licence leaves out is off whatever Settings → Modules says, and shows "Not in your plan"
   there. Its stored choice is kept, so it comes back as it was when the licence includes it again.
-- Background jobs are not checked against the licence yet; that follows in the next licensing release.
+- Background jobs: for a restricted organisation the hourly lifecycle still runs exits, attendance, leave accrual,
+  meals, referral rewards, swaps, chat, file text and retention, but skips reminders, celebrations, learning,
+  attrition, meal bills and webhooks. Queued meal bill and webhook jobs are dropped. Its mail is limited to security
+  mail: sign-in and password mail, invitations, and access, leaver and kiosk notices. Dropped jobs and skipped steps
+  are logged as warnings.
 - The supported production build is the Docker image. Its build runs `npm run release:prepare`, which removes the test
   key hook, and `npm run check:release`, which fails if any test key material is left. `npm run build` refuses to run
   until the hook is removed; tests use `npm run build:e2e`. `TEST_MODE`, the fixture route and `db:seed` work only

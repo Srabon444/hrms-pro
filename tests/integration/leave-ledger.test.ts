@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { jobTenants } from '../../src/lib/server/licence';
 import { closePools } from '../../src/lib/server/db';
 import { employees, leaveLedger, leaveTypes, memberships, tenantSettings } from '../../src/lib/server/db/schema';
 import { addDays, dateIn } from '../../src/lib/server/dates';
@@ -274,7 +275,7 @@ describe('leave ledger', () => {
 		expect(await credited()).toBeGreaterThan(0);
 		await withTenant(sys(other.id), (tx) => tx.delete(leaveLedger).where(eq(leaveLedger.employeeId, outsider)));
 		expect(await credited()).toBe(0);
-		await runLeaveAccrual();
+		await runLeaveAccrual(await jobTenants());
 		expect(await credited()).toBeGreaterThan(0);
 	});
 });

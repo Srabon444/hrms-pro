@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { jobTenants } from '../../src/lib/server/licence';
 import { pendingApprovals } from '../../src/lib/server/approvals';
 import { calendarMonth, issueFeed } from '../../src/lib/server/calendar';
 import { withTestNow } from '../../src/lib/server/clock';
@@ -299,9 +300,9 @@ describe('shift swaps', () => {
 	it('expires swaps nobody finished before the day', async () => {
 		const a = await work('ana', '2026-03-24');
 		expect(await ask('ana', a.id, 'ben')).toBe('ok');
-		await withTestNow('2026-03-23T12:00:00+06:00', expireSwaps);
+		await withTestNow('2026-03-23T12:00:00+06:00', async () => expireSwaps(await jobTenants()));
 		expect(await swapOf('ana')).toMatchObject({ status: 'asked' });
-		await withTestNow('2026-03-24T08:00:00+06:00', expireSwaps);
+		await withTestNow('2026-03-24T08:00:00+06:00', async () => expireSwaps(await jobTenants()));
 		expect(await swapOf('ana')).toMatchObject({ status: 'expired' });
 		expect(await ask('ana', a.id, 'ben')).toBe('ok');
 	});
