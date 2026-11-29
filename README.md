@@ -287,7 +287,8 @@ Vitest · Playwright · Docker.
 - **Installation identity.** Each installation has its own key pair; the platform page and `licence-info` show the
   instance ID and the request code that licences are issued against.
 - **Licensing.** Signed licences bound to the instance ID, installed from Settings → Licence, the platform page or
-  `migrate --licence`; states active, grace and restricted with an owner banner. See RUNBOOK "Licence".
+  `migrate --licence`; states active, grace and restricted with an owner banner. A restricted organisation is read
+  only apart from a reviewed list of security and attendance writes. See RUNBOOK "Licence".
 - **Tested.** 1,000+ unit, integration and end-to-end tests run against real Postgres, Redis and MinIO; a shared leak
   helper checks that reads stay inside each viewer's scope and tenant.
 

@@ -109,7 +109,17 @@ licence.
   when the licence is missing, for another server, not started, past its updates period, beyond its organisation
   count, or when the server clock is more than 72 hours before the newest issue time (fix NTP).
 - Owners and HR admins see a banner in grace and restricted; a sandbox licence shows "Not for production" to everyone.
-- Nothing is enforced yet in this release; enforcement follows in the next licensing releases.
+- A restricted organisation is read only. Pages, exports and downloads keep working; every other change answers 402
+  "Your licence does not allow changes. Ask the owner to renew it." (a form returns to its page with that message).
+  Still allowed: installing a licence, sign-in and sign-out, account security, reading notifications, leaving a chat,
+  attendance punches (web, kiosk, devices), completing an exit, disabling a member, revoking API keys, device keys,
+  kiosks, calendar feeds and webhooks, SCIM deactivate and delete, chat exports and payslip passwords. SCIM create and
+  reactivate, kiosk pairing, e-signing, careers applications and accepting invitations are refused, so an owner joins
+  a restricted organisation only after its licence is installed (CLI or platform page).
+- The app and worker cache each organisation's licence state for 60 seconds. A licence installed in Settings or on the
+  platform page applies at once on that app server; one installed with the CLI reaches running processes within a
+  minute.
+- Seats, jobs and features are not enforced yet; they follow in the next licensing release.
 - The supported production build is the Docker image. Its build runs `npm run release:prepare`, which removes the test
   key hook, and `npm run check:release`, which fails if any test key material is left. `npm run build` refuses to run
   until the hook is removed; tests use `npm run build:e2e`. `TEST_MODE`, the fixture route and `db:seed` work only
