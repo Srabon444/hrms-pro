@@ -524,7 +524,9 @@
 								reviewed list (licence install, punches, exits, revoking access). Token endpoints such as SCIM, kiosk
 								pairing, e-signing, careers and invitations check the same licence. Adding people past the licensed
 								seats or organisations past its count answers 402, under a lock so two at once cannot both take the last
-								seat, and the API, SSO, SCIM, webhooks and platform AI follow the licensed features.
+								seat, and the API, SSO, SCIM, webhooks and platform AI follow the licensed features. Grants of suites
+								outside the licence are dropped when access loads, their pages answer not found, and unlicensed modules
+								are off.
 							</p>
 						</div>
 					</li>
