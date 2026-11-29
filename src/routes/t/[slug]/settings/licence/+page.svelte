@@ -5,6 +5,12 @@
 
 	let { data, form }: PageProps = $props();
 	const STATE = { active: 'Active', grace: 'In grace period', restricted: 'Restricted' };
+	const LEASE = {
+		active: 'Activated',
+		clone_suspected: 'Another copy of this server uses this licence',
+		revoked: 'Revoked by your vendor',
+		rebind_required: 'Needs a new activation'
+	};
 	const l = $derived(data.licence);
 </script>
 
@@ -56,9 +62,15 @@
 					<dt class="text-slate-600">Online activation</dt>
 					<dd data-testid="licence-lease">
 						{data.lease
-							? `Activated · last contact ${data.lease.contact.slice(0, 10)} · lease until ${data.lease.until}`
+							? `${LEASE[data.lease.status]} · last contact ${data.lease.contact.slice(0, 10)} · lease until ${data.lease.until}`
 							: 'Not activated'}
 					</dd>
+					{#if data.lease?.stale}
+						<p class="mt-1 text-sm text-amber-800" data-testid="licence-lease-stale">
+							This server has not reached the licence portal for over two days. Check the network and LICENCE_PORTAL_URL
+							before the lease ends on {data.lease.until}.
+						</p>
+					{/if}
 				</div>
 			{/if}
 		{/if}

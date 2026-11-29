@@ -1,7 +1,7 @@
 import { createPublicKey, randomUUID, verify } from 'node:crypto';
-import { and, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { activateRequest, type ActivateAnswer } from '../activation';
+import { activateRequest, heartbeatRequest, type ActivateAnswer } from '../activation';
 import { decrypt, encrypt, randomToken, sha256 } from '../auth/crypto';
 import { AppError } from '../errors';
 import { INSTANCE_REQUEST_PREFIX, instanceIdOf } from '../instance';
@@ -12,12 +12,17 @@ import { record } from './audit';
 import { portalConfig } from './config';
 import { portalPool } from './db';
 import { dbClockSkew, MAX_CLOCK_SKEW_MS } from './licences';
-import { activations, licences, licenceVersions } from './schema';
+import { activations, activationTokens, heartbeats, licences, licenceVersions } from './schema';
 import { leaseSigners } from './signing';
 import type { PortalTx, Staff } from './staff';
 
 export const CODE_DAYS = 7;
 export const ACTIVATE_PER_IP_MIN = 10;
+export const HEARTBEAT_PER_IP_MIN = 600;
+const KEEP_ANSWERS_DAYS = 7;
+export const CLONE_DAYS = 7;
+export const PROMOTE_AFTER_MS = 48 * 3_600_000;
+export const DIVERGE_EVERY_DAYS = 30;
 const SENT_AT_SKEW_MS = 10 * 60_000;
 const DAY = 86_400_000;
 
@@ -26,6 +31,14 @@ const sealed = (id: string, token: string) => encrypt(token, portalConfig().ring
 const opened = (id: string, blob: string) => decrypt(blob, portalConfig().ring, `activation:${id}`);
 const refused = (code: string, message: string, status = 409) => new AppError(code, message, status);
 const badCode = () => refused('activation_code', 'That activation code is not valid or has expired.', 404);
+
+async function nextSeq(tx: PortalTx, licenceId: string) {
+	const [{ last }] = await tx
+		.select({ last: sql<number>`coalesce(max(${activations.seq}), 0)::int` })
+		.from(activations)
+		.where(eq(activations.licenceId, licenceId));
+	return last + 1;
+}
 
 async function latestSigned(tx: PortalTx, licenceId: string) {
 	const [v] = await tx
@@ -77,7 +90,10 @@ export const listActivations = (licenceId: string) =>
 					appVersion: activations.appVersion,
 					seq: activations.seq,
 					activatedAt: activations.activatedAt,
-					revokedAt: activations.revokedAt
+					revokedAt: activations.revokedAt,
+					lastSeenAt: activations.lastSeenAt,
+					lastSeats: activations.lastSeats,
+					cloneUntil: activations.cloneUntil
 				})
 				.from(activations)
 				.where(eq(activations.licenceId, licenceId))
@@ -85,17 +101,21 @@ export const listActivations = (licenceId: string) =>
 				.limit(100)
 		: Promise.resolve([]);
 
-function readRequest(raw: string, signature: string | null) {
-	const bad = () => refused('bad_request', 'That is not an activation request.', 400);
+function readRequest<S extends typeof activateRequest | typeof heartbeatRequest>(
+	raw: string,
+	signature: string | null,
+	schema: S
+): z.infer<S> {
+	const bad = () => refused('bad_request', 'That is not a licence portal request.', 400);
 	let json: unknown;
 	try {
 		json = JSON.parse(raw);
 	} catch {
 		throw bad();
 	}
-	const parsed = activateRequest.safeParse(json);
+	const parsed = schema.safeParse(json);
 	if (!parsed.success) throw bad();
-	const req = parsed.data;
+	const req = parsed.data as z.infer<S>;
 	if (instanceIdOf(req.public_key) !== req.instance_id) throw bad();
 	let signed = false;
 	try {
@@ -107,14 +127,16 @@ function readRequest(raw: string, signature: string | null) {
 	} catch {
 		signed = false;
 	}
-	if (!signed) throw refused('bad_signature', 'The activation request is not signed by this installation.', 401);
+	if (!signed) throw refused('bad_signature', 'The request is not signed by this installation.', 401);
 	if (Math.abs(Date.now() - Date.parse(req.sent_at)) > SENT_AT_SKEW_MS)
 		throw refused('clock', 'The server clock is more than 10 minutes off. Fix the server time (NTP).', 400);
 	return req;
 }
 
-export function limitActivation(ip: string) {
-	const hit = localHit('portal-activate', ip, ACTIVATE_PER_IP_MIN, 60_000);
+const PER_IP_MIN = { activate: ACTIVATE_PER_IP_MIN, heartbeat: HEARTBEAT_PER_IP_MIN };
+
+export function limitInstanceCalls(bucket: keyof typeof PER_IP_MIN, ip: string) {
+	const hit = localHit(`portal-${bucket}`, ip, PER_IP_MIN[bucket], 60_000);
 	if (!hit.ok) throw new AppError('limited', `Too many attempts. Try again in ${hit.retryAfter} seconds.`, 429);
 }
 
@@ -128,7 +150,7 @@ function signers() {
 }
 
 export async function activate(raw: string, signature: string | null): Promise<ActivateAnswer> {
-	const req = readRequest(raw, signature);
+	const req = readRequest(raw, signature, activateRequest);
 	const leaseKeys = signers();
 	return db().transaction(async (tx) => {
 		const [a] = await tx
@@ -140,9 +162,15 @@ export async function activate(raw: string, signature: string | null): Promise<A
 		const [l] = await tx.select({ revokedAt: licences.revokedAt }).from(licences).where(eq(licences.id, a.licenceId));
 		if (l.revokedAt) throw refused('licence_revoked', 'This licence is revoked.');
 		if (a.activatedAt) {
-			if (a.instanceId !== req.instance_id || !a.lease || !a.tokenSealed)
-				throw refused('activation_used', 'This activation code was already used.');
-			return { lease: a.lease, token: opened(a.id, a.tokenSealed) };
+			const used = () => refused('activation_used', 'This activation code was already used.');
+			if (a.instanceId !== req.instance_id || !a.lease || !a.tokenSealed) throw used();
+			const token = opened(a.id, a.tokenSealed);
+			const [first] = await tx
+				.select({ used: activationTokens.used })
+				.from(activationTokens)
+				.where(eq(activationTokens.hash, sha256(token)));
+			if (!first || first.used) throw used();
+			return { lease: a.lease, token };
 		}
 		await tx.execute(sql`select pg_advisory_xact_lock(hashtext('portal-lease'), hashtext(${a.licenceId}))`);
 		const skew = await dbClockSkew(tx);
@@ -152,12 +180,8 @@ export async function activate(raw: string, signature: string | null): Promise<A
 			throw refused('not_online', 'This licence is not an online licence.');
 		if (v.payload.instance_id !== req.instance_id)
 			throw refused('other_install', 'This activation code is for another installation.');
-		const [{ last }] = await tx
-			.select({ last: sql<number>`coalesce(max(${activations.seq}), 0)::int` })
-			.from(activations)
-			.where(eq(activations.licenceId, a.licenceId));
+		const seq = await nextSeq(tx, a.licenceId);
 		const now = new Date();
-		const seq = last + 1;
 		const lease = signLease(
 			{
 				v: 1,
@@ -168,12 +192,13 @@ export async function activate(raw: string, signature: string | null): Promise<A
 				issued_at: now.toISOString(),
 				expires_at: new Date(now.getTime() + v.payload.lease_days * DAY).toISOString(),
 				status: 'active',
-				revoked_kids: [],
+				revoked_kids: portalConfig().PORTAL_REVOKED_KIDS,
 				latest: v.document
 			},
 			leaseKeys
 		);
 		const token = randomToken();
+		await tx.insert(activationTokens).values({ hash: sha256(token), activationId: a.id, lineage: 'primary' });
 		await tx
 			.update(activations)
 			.set({ revokedAt: now })
@@ -194,7 +219,8 @@ export async function activate(raw: string, signature: string | null): Promise<A
 				seq,
 				lease,
 				tokenSealed: sealed(a.id, token),
-				activatedAt: now
+				activatedAt: now,
+				lastSeenAt: now
 			})
 			.where(eq(activations.id, a.id));
 		await record(tx, null, 'licence.activate', a.licenceId, {
@@ -205,5 +231,132 @@ export async function activate(raw: string, signature: string | null): Promise<A
 			app_url: req.app_url
 		});
 		return { lease, token };
+	});
+}
+
+const unknownToken = () =>
+	refused('unknown_token', 'This server is not activated for that licence. Activate it again.', 401);
+
+const usedRequest = () => refused('bad_request', 'That request id was already used.', 400);
+
+export async function heartbeat(raw: string, signature: string | null): Promise<ActivateAnswer> {
+	const req = readRequest(raw, signature, heartbeatRequest);
+	const leaseKeys = signers();
+	const tokenHash = sha256(req.token);
+	return db().transaction(async (tx) => {
+		await tx.execute(sql`select pg_advisory_xact_lock(hashtext('portal-lease'), hashtext(${req.licence_id}))`);
+		const [row] = await tx
+			.select({ token: activationTokens, a: activations })
+			.from(activationTokens)
+			.innerJoin(activations, eq(activations.id, activationTokens.activationId))
+			.where(eq(activationTokens.hash, tokenHash))
+			.for('update', { of: activations });
+		if (!row || row.a.licenceId !== req.licence_id || row.a.instanceId !== req.instance_id) throw unknownToken();
+		const { token, a } = row;
+		const [done] = await tx.select().from(heartbeats).where(eq(heartbeats.requestId, req.request_id));
+		if (done) {
+			if (done.tokenHash !== tokenHash || done.activationId !== a.id) throw usedRequest();
+			return { lease: done.lease, token: opened(a.id, done.tokenSealed) };
+		}
+		const skew = await dbClockSkew(tx);
+		if (skew > MAX_CLOCK_SKEW_MS) throw refused('clock_skew', 'The licence portal clock is off. Try again later.', 503);
+		const [l] = await tx.select({ revokedAt: licences.revokedAt }).from(licences).where(eq(licences.id, a.licenceId));
+		const v = await latestSigned(tx, a.licenceId);
+		const now = new Date();
+		const live = !l.revokedAt && !a.revokedAt && v?.payload.mode === 'online' && v.payload.instance_id === a.instanceId;
+		const leaseDays = (v?.payload.lease_days ?? 1) * DAY;
+		type Plan = {
+			status: 'active' | 'revoked' | 'clone_suspected';
+			lineage: 'primary' | 'clone';
+			from: Date;
+			to: Date;
+		};
+		let plan: Plan;
+		const fresh = { from: now, to: new Date(now.getTime() + leaseDays) };
+		const set: Partial<typeof activations.$inferInsert> = {};
+		if (!live) plan = { status: 'revoked', lineage: token.lineage, ...fresh };
+		else if (token.lineage === 'primary' && !token.used) {
+			plan = { status: 'active', lineage: 'primary', ...fresh };
+			Object.assign(set, { lastSeenAt: now, lastSeats: req.seats, appUrl: req.app_url, appVersion: req.app_version });
+		} else if (token.lineage === 'clone') {
+			const primarySilent = !a.lastSeenAt || now.getTime() - a.lastSeenAt.getTime() > PROMOTE_AFTER_MS;
+			if (!a.cloneUntil || !a.divergedAt) throw unknownToken();
+			if (primarySilent) {
+				await tx
+					.update(activationTokens)
+					.set({ used: true })
+					.where(and(eq(activationTokens.activationId, a.id), eq(activationTokens.lineage, 'primary')));
+				plan = { status: 'active', lineage: 'primary', ...fresh };
+				Object.assign(set, {
+					lastSeenAt: now,
+					lastSeats: req.seats,
+					appUrl: req.app_url,
+					appVersion: req.app_version,
+					cloneUntil: null
+				});
+				await record(tx, null, 'licence.clone_promoted', a.licenceId, { activation: a.id });
+			} else plan = { status: 'clone_suspected', lineage: 'clone', from: a.divergedAt, to: a.cloneUntil };
+		} else {
+			if (a.divergedAt && now.getTime() - a.divergedAt.getTime() < DIVERGE_EVERY_DAYS * DAY)
+				throw refused(
+					'clone_limit',
+					'Another copy of this server already used this licence this month. Ask your vendor.',
+					409
+				);
+			const cloneUntil = new Date(now.getTime() + CLONE_DAYS * DAY);
+			plan = { status: 'clone_suspected', lineage: 'clone', from: now, to: cloneUntil };
+			Object.assign(set, { divergedAt: now, cloneUntil });
+			await record(tx, null, 'licence.clone_suspected', a.licenceId, {
+				activation: a.id,
+				app_url: req.app_url,
+				seats: req.seats
+			});
+		}
+		const seq = await nextSeq(tx, a.licenceId);
+		const lease = signLease(
+			{
+				v: 1,
+				licence_id: a.licenceId,
+				licence_version: v?.version ?? 1,
+				instance_id: req.instance_id,
+				seq,
+				issued_at: plan.from.toISOString(),
+				expires_at: plan.to.toISOString(),
+				status: plan.status,
+				revoked_kids: portalConfig().PORTAL_REVOKED_KIDS,
+				...(live && v?.document ? { latest: v.document } : {})
+			},
+			leaseKeys
+		);
+		const next = randomToken();
+		await tx.update(activationTokens).set({ used: true }).where(eq(activationTokens.hash, tokenHash));
+		await tx.insert(activationTokens).values({ hash: sha256(next), activationId: a.id, lineage: plan.lineage });
+		await tx
+			.update(activations)
+			.set({ ...set, seq })
+			.where(eq(activations.id, a.id));
+		const [kept] = await tx
+			.insert(heartbeats)
+			.values({
+				requestId: req.request_id,
+				activationId: a.id,
+				tokenHash,
+				nextHash: sha256(next),
+				lease,
+				tokenSealed: sealed(a.id, next)
+			})
+			.onConflictDoNothing()
+			.returning({ requestId: heartbeats.requestId });
+		if (!kept) throw usedRequest();
+		await tx
+			.delete(heartbeats)
+			.where(
+				and(
+					eq(heartbeats.activationId, a.id),
+					lt(heartbeats.createdAt, new Date(now.getTime() - KEEP_ANSWERS_DAYS * DAY)),
+					sql`exists (select 1 from ${activationTokens} t where t.hash = ${heartbeats.nextHash} and t.used)`
+				)
+			);
+		return { lease, token: next };
 	});
 }

@@ -120,6 +120,9 @@ test('staff issue an offline licence in the portal, a second signs it, the owner
 	expect(await owner.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 	await issuer.reload();
 	await expect(issuer.getByTestId('activation-row').first()).toContainText('Active');
+	await expect(issuer.getByTestId('activation-row').first()).toContainText('last seen');
+	await expect(owner.getByTestId('licence-lease-stale')).toHaveCount(0);
+	expect(await issuer.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test('a lapsed licence keeps the organisation readable but refuses changes until the owner renews', async ({

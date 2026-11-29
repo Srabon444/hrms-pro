@@ -118,10 +118,17 @@ export const licenceLeases = pgTable(
 		seq: integer().notNull(),
 		document: text().notNull(),
 		token: text().notNull(),
+		pendingRequest: uuid(),
+		contactAt: createdAt(),
 		updatedAt: updatedAt()
 	},
 	(t) => [check('licence_leases_seq_ck', sql`${t.seq} > 0`)]
 );
+
+export const licenceRevokedKids = pgTable('licence_revoked_kids', {
+	kid: text().primaryKey(),
+	revokedAt: createdAt()
+});
 
 export const platformAudit = pgTable('platform_audit', {
 	id: uuid().primaryKey().defaultRandom(),

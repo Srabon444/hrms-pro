@@ -29,6 +29,20 @@
       "when": 1795964738275,
       "tag": "0003_portal_activations",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795968658798,
+      "tag": "0004_portal_heartbeats",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795969687082,
+      "tag": "0005_heartbeat_next_hash",
+      "breakpoints": true
     }
   ]
 }

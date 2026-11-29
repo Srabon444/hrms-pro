@@ -1,17 +1,24 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { ACTIVATE_PATH } from '../../src/lib/server/activation';
+import { ACTIVATE_PATH, HEARTBEAT_PATH } from '../../src/lib/server/activation';
 import { config } from '../../src/lib/server/config';
 import { closePools, ownerPool } from '../../src/lib/server/db';
 import { instanceIdentity, instanceIdOf, instanceSigner } from '../../src/lib/server/instance';
-import { entitlements, readLease } from '../../src/lib/server/licence';
-import { activateLicence, leaseSummary, storeLease } from '../../src/lib/server/licence-online';
-import { activate, createActivationCode } from '../../src/lib/server/portal/activations';
+import { entitlements, readLease, readLicence, syncRevokedKids } from '../../src/lib/server/licence';
+import { activateLicence, heartbeatLeases, leaseSummary, storeLease } from '../../src/lib/server/licence-online';
+import { activate, createActivationCode, heartbeat } from '../../src/lib/server/portal/activations';
 import { closePortalPool, portalPool } from '../../src/lib/server/portal/db';
-import { approveVersion, defaultTerms, issueLicence, revokeLicence } from '../../src/lib/server/portal/licences';
+import {
+	approveVersion,
+	defaultTerms,
+	issueLicence,
+	reviseLicence,
+	revokeLicence
+} from '../../src/lib/server/portal/licences';
 import type { StaffRole } from '../../src/lib/server/portal/schema';
 import { createStaff, type Staff } from '../../src/lib/server/portal/staff';
 import { POST } from '../../src/routes/portal/api/v1/activate/+server';
+import { POST as BEAT } from '../../src/routes/portal/api/v1/heartbeat/+server';
 import { addMember, seedTenant } from '../../src/lib/server/platform/tenants';
 import { loadAccess } from '../../src/lib/server/rbac/access';
 import { systemCtx, withTenant } from '../../src/lib/server/tenancy';
@@ -53,10 +60,16 @@ async function onlineLicence(mode: 'online' | 'offline' = 'online') {
 	return done.licenceId;
 }
 
+const ROUTES: Record<string, (e: never) => Response | Promise<Response>> = {
+	[`http://localhost:4174${ACTIVATE_PATH}`]: POST,
+	[`http://localhost:4174${HEARTBEAT_PATH}`]: BEAT
+};
+
 const viaRoute = () =>
 	vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-		expect(String(url)).toBe(`http://localhost:4174${ACTIVATE_PATH}`);
-		return POST({ request: new Request(String(url), init), getClientAddress: () => ip } as never);
+		const route = ROUTES[String(url)];
+		expect(route).toBeDefined();
+		return route({ request: new Request(String(url), init), getClientAddress: () => ip } as never);
 	});
 
 async function signedBody(over: Record<string, unknown> = {}, key?: { publicKey: KeyObject; privateKey: KeyObject }) {
@@ -322,5 +335,250 @@ describe('online activation', () => {
 		await expect(activateLicence('HRMSC1.AAAAAAAAAAAAAAAAAAAAAAAA', null)).rejects.toThrow('cannot read');
 		spy.mockRejectedValueOnce(new Error('ECONNREFUSED'));
 		await expect(activateLicence('HRMSC1.AAAAAAAAAAAAAAAAAAAAAAAA', null)).rejects.toMatchObject({ status: 502 });
+	});
+});
+
+async function activated() {
+	const licenceId = await onlineLicence();
+	const code = await createActivationCode(licenceId, await issuer);
+	const req = await signedBody({ code });
+	const first = await activate(req.body, req.signature);
+	return { licenceId, code, token: first.token, lease: readLease(first.lease) };
+}
+
+async function beat(licenceId: string, token: string, over: Record<string, unknown> = {}) {
+	const req = await signedBody({
+		code: undefined,
+		licence_id: licenceId,
+		token,
+		request_id: crypto.randomUUID(),
+		seats: 3,
+		...over
+	});
+	return heartbeat(req.body, req.signature);
+}
+
+describe('licence heartbeat', () => {
+	it('renews the lease every heartbeat, installs a newer approved version and records last contact on both sides', async () => {
+		const licenceId = await onlineLicence();
+		const code = await createActivationCode(licenceId, await issuer);
+		ip = '198.51.100.20';
+		viaRoute();
+		await activateLicence(code, null, { scope: 'instance' });
+		await app()`update licence_leases set contact_at = now() - interval '3 days' where licence_id = ${licenceId}`;
+		expect(await leaseSummary(licenceId)).toMatchObject({ stale: true });
+		const { requestCode } = await instanceIdentity();
+		const v2 = await reviseLicence(
+			licenceId,
+			{
+				requestCode,
+				terms: { ...defaultTerms(), mode: 'online', seats: 2_000_000, maxTenants: 100_000, features: ['api'] }
+			},
+			await issuer
+		);
+		if (v2.status === 'pending') await approveVersion(licenceId, v2.version, await approver);
+		await heartbeatLeases();
+		const [row] = await app()`
+			select seq, document, pending_request, contact_at > now() - interval '1 minute' as fresh
+			from licence_leases where licence_id = ${licenceId}`;
+		expect(row).toMatchObject({ seq: 2, pending_request: null, fresh: true });
+		expect(readLease(row.document)).toMatchObject({ status: 'active', licence_version: 2 });
+		const [live] =
+			await app()`select max(version) as version from licences where licence_id = ${licenceId} and removed_at is null`;
+		expect(live.version).toBe(2);
+		expect(await leaseSummary(licenceId)).toMatchObject({ status: 'active', stale: false });
+		const [a] = await portal()`
+			select last_seats, last_seen_at > now() - interval '1 minute' as seen from activations where licence_id = ${licenceId}`;
+		expect(a.seen).toBe(true);
+		expect(a.last_seats).toBeGreaterThanOrEqual(0);
+		await heartbeatLeases();
+		expect((await app()`select seq from licence_leases where licence_id = ${licenceId}`)[0].seq).toBe(3);
+		await restore();
+	});
+
+	it('answers a repeated request id with the same lease and refuses it for another token', async () => {
+		const { licenceId, token } = await activated();
+		ip = '198.51.100.21';
+		const req = await signedBody({
+			code: undefined,
+			licence_id: licenceId,
+			token,
+			request_id: crypto.randomUUID(),
+			seats: 1
+		});
+		const [x, y] = await Promise.all([heartbeat(req.body, req.signature), heartbeat(req.body, req.signature)]);
+		expect(x).toEqual(y);
+		expect(readLease(x.lease)).toMatchObject({ seq: 2, status: 'active' });
+		const reuse = JSON.parse(req.body).request_id;
+		await expect(beat(licenceId, x.token, { request_id: reuse })).rejects.toMatchObject({ status: 400 });
+		await expect(beat(licenceId, 'A'.repeat(43))).rejects.toMatchObject({ status: 401, code: 'unknown_token' });
+		const stranger = generateKeyPairSync('ed25519');
+		const foreign = await signedBody(
+			{ code: undefined, licence_id: licenceId, token: x.token, request_id: crypto.randomUUID(), seats: 1 },
+			stranger
+		);
+		await expect(heartbeat(foreign.body, foreign.signature)).rejects.toMatchObject({ status: 401 });
+	});
+
+	it('flags a copy that reuses a spent token, never renews it, and promotes it once the original is silent for two days', async () => {
+		const { licenceId, code, token: t1 } = await activated();
+		ip = '198.51.100.22';
+		const p2 = await beat(licenceId, t1);
+		const again = await signedBody({ code });
+		await expect(activate(again.body, again.signature)).rejects.toMatchObject({ code: 'activation_used' });
+		const c1 = await beat(licenceId, t1);
+		const clone = readLease(c1.lease);
+		expect(clone.status).toBe('clone_suspected');
+		expect(Date.parse(clone.expires_at) - Date.parse(clone.issued_at)).toBe(7 * 86_400_000);
+		const c2 = await beat(licenceId, c1.token);
+		expect(readLease(c2.lease)).toMatchObject({
+			status: 'clone_suspected',
+			expires_at: clone.expires_at,
+			issued_at: clone.issued_at
+		});
+		const p3 = await beat(licenceId, p2.token);
+		expect(readLease(p3.lease).status).toBe('active');
+		await expect(beat(licenceId, t1)).rejects.toMatchObject({ status: 409, code: 'clone_limit' });
+		const acts = await portal()`select action from audit where target = ${licenceId} and action like 'licence.clone%'`;
+		expect(acts.map((r) => r.action)).toEqual(['licence.clone_suspected']);
+		await portal()`update activations set last_seen_at = now() - interval '49 hours' where licence_id = ${licenceId}`;
+		const promoted = await beat(licenceId, c2.token);
+		expect(readLease(promoted.lease).status).toBe('active');
+		const [a] = await portal()`select clone_until from activations where licence_id = ${licenceId}`;
+		expect(a.clone_until).toBeNull();
+		await expect(beat(licenceId, p3.token)).rejects.toMatchObject({ status: 409, code: 'clone_limit' });
+		await expect(beat(licenceId, c2.token)).rejects.toMatchObject({ status: 401 });
+		expect(readLease((await beat(licenceId, promoted.token)).lease).status).toBe('active');
+		const after =
+			await portal()`select action from audit where target = ${licenceId} and action like 'licence.clone%' order by id`;
+		expect(after.map((r) => r.action)).toEqual(['licence.clone_suspected', 'licence.clone_promoted']);
+	});
+
+	it('sends a revoked lease once the vendor revokes the licence, and the server restricts', async () => {
+		const licenceId = await onlineLicence();
+		const code = await createActivationCode(licenceId, await issuer);
+		ip = '198.51.100.23';
+		viaRoute();
+		await activateLicence(code, null, { scope: 'instance' });
+		const tenants = await app()<{ id: string }[]>`select id from tenants where status = 'active' limit 2`;
+		await revokeLicence(licenceId, await issuer);
+		await heartbeatLeases();
+		const [row] = await app()`select document from licence_leases where licence_id = ${licenceId}`;
+		expect(readLease(row.document)).toMatchObject({ status: 'revoked' });
+		expect(readLease(row.document).latest).toBeUndefined();
+		const states = await entitlements(tenants.map((t) => t.id));
+		for (const t of tenants) expect(states.get(t.id)?.state).not.toBe('active');
+		await restore();
+	});
+
+	it('keeps the held lease when the portal is down, refuses a stale lower lease, and retries with the same request id', async () => {
+		const licenceId = await onlineLicence();
+		const code = await createActivationCode(licenceId, await issuer);
+		ip = '198.51.100.24';
+		const spy = viaRoute();
+		await activateLicence(code, null, { scope: 'instance' });
+		spy.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+		await heartbeatLeases();
+		const [held] = await app()`select seq, pending_request from licence_leases where licence_id = ${licenceId}`;
+		expect(held.seq).toBe(1);
+		expect(held.pending_request).not.toBeNull();
+		const sent: string[] = [];
+		spy.mockImplementationOnce(async (url, init) => {
+			sent.push(JSON.parse(String(init!.body)).request_id);
+			return BEAT({ request: new Request(String(url), init), getClientAddress: () => ip } as never);
+		});
+		await heartbeatLeases();
+		expect(sent).toContain(held.pending_request);
+		expect((await app()`select seq from licence_leases where licence_id = ${licenceId}`)[0].seq).toBe(2);
+		await restore();
+	});
+
+	it('stores revoked signing keys from the lease, never the key that signed it, and stops trusting them', async () => {
+		const licenceId = await onlineLicence();
+		const code = await createActivationCode(licenceId, await issuer);
+		ip = '198.51.100.25';
+		const spy = viaRoute();
+		await activateLicence(code, null, { scope: 'instance' });
+		const { signLease } = await import('../../src/lib/server/licence');
+		const { TEST_SIGNERS } = await import('../licence-test-preload.mjs');
+		const [row] = await app()`select document from licence_leases where licence_id = ${licenceId}`;
+		const held = readLease(row.document);
+		const forged = signLease({ ...held, seq: 9, revoked_kids: ['t1', 'te1'] }, [TEST_SIGNERS.lease]);
+		spy.mockResolvedValueOnce(Response.json({ lease: forged, token: 'B'.repeat(43) }));
+		try {
+			await heartbeatLeases();
+			const kids = await app()<{ kid: string }[]>`select kid from licence_revoked_kids order by kid`;
+			expect(kids.map((k) => k.kid)).toEqual(['t1']);
+			await syncRevokedKids();
+			expect(() => readLicence(signTest(testLicence(held.instance_id)))).toThrow('signature is not valid');
+		} finally {
+			await app()`delete from licence_revoked_kids`;
+			await syncRevokedKids();
+			await restore();
+		}
+	});
+
+	it('starts a fresh request id after a re-activation, even when the last heartbeat answer was lost', async () => {
+		const licenceId = await onlineLicence();
+		const issuing = await issuer;
+		const [c1, c2] = await Promise.all([1, 2].map(() => createActivationCode(licenceId, issuing)));
+		ip = '198.51.100.26';
+		const spy = viaRoute();
+		await activateLicence(c1, null, { scope: 'instance' });
+		spy.mockImplementationOnce(async (url, init) => {
+			await BEAT({ request: new Request(String(url), init), getClientAddress: () => ip } as never);
+			throw new Error('ECONNRESET');
+		});
+		await heartbeatLeases();
+		await app()`update licence_leases set contact_at = now() - interval '3 days' where licence_id = ${licenceId}`;
+		await activateLicence(c2, null, { scope: 'instance' });
+		const [row] = await app()`select seq, pending_request from licence_leases where licence_id = ${licenceId}`;
+		expect(row).toMatchObject({ seq: 3, pending_request: null });
+		expect(await leaseSummary(licenceId)).toMatchObject({ stale: false });
+		await heartbeatLeases();
+		expect((await app()`select seq from licence_leases where licence_id = ${licenceId}`)[0].seq).toBe(4);
+		await restore();
+	});
+
+	it('serialises a heartbeat against a new activation of the same licence without deadlocking', async () => {
+		const { licenceId, token } = await activated();
+		ip = '198.51.100.27';
+		const issuing = await issuer;
+		let current = token;
+		for (let i = 0; i < 15; i++) {
+			const code = await createActivationCode(licenceId, issuing);
+			const req = await signedBody({ code });
+			const results = await Promise.allSettled([beat(licenceId, current), activate(req.body, req.signature)]);
+			for (const r of results)
+				if (r.status === 'rejected') expect(r.reason).toMatchObject({ code: expect.stringMatching(/^[a-z_]+$/) });
+			current = results[1].status === 'fulfilled' ? results[1].value.token : current;
+		}
+	});
+
+	it('prunes old answers whose next token was spent, and keeps an unanswered one for retries', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.28';
+		const lost = await signedBody({
+			code: undefined,
+			licence_id: licenceId,
+			token: t1,
+			request_id: crypto.randomUUID(),
+			seats: 1
+		});
+		const first = await heartbeat(lost.body, lost.signature);
+		const spent = await beat(licenceId, first.token);
+		await beat(licenceId, spent.token);
+		await portal()`
+			update heartbeats set created_at = now() - interval '8 days'
+			where activation_id in (select id from activations where licence_id = ${licenceId})`;
+		const clone = await beat(licenceId, t1);
+		expect(readLease(clone.lease).status).toBe('clone_suspected');
+		const left = await portal()<{ n: number }[]>`
+			select count(*)::int as n from heartbeats
+			where activation_id in (select id from activations where licence_id = ${licenceId})`;
+		expect(left[0].n).toBe(2);
+		const [pruned] = await portal()`
+			select 1 from heartbeats where request_id = ${JSON.parse(lost.body).request_id}`;
+		expect(pruned).toBeUndefined();
 	});
 });

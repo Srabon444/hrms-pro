@@ -232,6 +232,8 @@ revoke all on public.licences from public, hrms_app, hrms_auth;
 grant select, insert, update on public.licences to hrms_auth;
 revoke all on public.licence_leases from public, hrms_app, hrms_auth;
 grant select, insert, update on public.licence_leases to hrms_auth;
+revoke all on public.licence_revoked_kids from public, hrms_app, hrms_auth;
+grant select, insert on public.licence_revoked_kids to hrms_auth;
 revoke all on public.audit_registry, public.owner_row_tables from public, hrms_app, hrms_auth;
 grant select on public.audit_registry to hrms_app;
 

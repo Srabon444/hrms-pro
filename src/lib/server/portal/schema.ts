@@ -171,7 +171,11 @@ export const activations = pgTable(
 		lease: text(),
 		tokenSealed: text(),
 		activatedAt: tstz(),
-		revokedAt: tstz()
+		revokedAt: tstz(),
+		lastSeenAt: tstz(),
+		lastSeats: integer(),
+		divergedAt: tstz(),
+		cloneUntil: tstz()
 	},
 	(t) => [
 		index().on(t.licenceId),
@@ -180,4 +184,36 @@ export const activations = pgTable(
 			sql`(${t.activatedAt} is null) = (${t.lease} is null) and (${t.lease} is null) = (${t.tokenSealed} is null) and (${t.lease} is null) = (${t.seq} is null) and (${t.lease} is null) = (${t.instanceId} is null)`
 		)
 	]
+);
+
+export const LINEAGES = ['primary', 'clone'] as const;
+
+export const activationTokens = pgTable(
+	'activation_tokens',
+	{
+		hash: text().primaryKey(),
+		activationId: uuid()
+			.notNull()
+			.references(() => activations.id),
+		lineage: text().$type<(typeof LINEAGES)[number]>().notNull(),
+		used: boolean().notNull().default(false),
+		createdAt: tstz().notNull().defaultNow()
+	},
+	(t) => [index().on(t.activationId), check('activation_tokens_lineage', sql`${t.lineage} in ('primary','clone')`)]
+);
+
+export const heartbeats = pgTable(
+	'heartbeats',
+	{
+		requestId: uuid().primaryKey(),
+		activationId: uuid()
+			.notNull()
+			.references(() => activations.id),
+		tokenHash: text().notNull(),
+		nextHash: text().notNull(),
+		lease: text().notNull(),
+		tokenSealed: text().notNull(),
+		createdAt: tstz().notNull().defaultNow()
+	},
+	(t) => [index().on(t.activationId, t.createdAt)]
 );
