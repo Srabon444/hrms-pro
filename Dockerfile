@@ -16,6 +16,7 @@ COPY --from=build /app/build ./build
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/src ./src
 COPY --from=build /app/drizzle ./drizzle
+COPY --from=build /app/drizzle-portal ./drizzle-portal
 COPY --from=build /app/scripts ./scripts
 COPY --from=build /app/tsconfig.json ./tsconfig.json
 COPY --from=build /app/node_modules/$app ./node_modules/$app

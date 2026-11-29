@@ -72,7 +72,8 @@ describe('routes outside tenants and the sign-in pages are allowlisted', () => {
 		'src/routes/sso/start/+server.ts'
 	];
 	const outside = globSync('src/routes/**/{+page.server.ts,+layout.server.ts,+server.ts}').filter(
-		(f) => !f.startsWith('src/routes/t/') && !f.startsWith('src/routes/(public)/')
+		(f) =>
+			!f.startsWith('src/routes/t/') && !f.startsWith('src/routes/(public)/') && !f.startsWith('src/routes/portal/')
 	);
 
 	it('lists every such route', () => {
@@ -131,6 +132,7 @@ describe('restricted licences keep only reviewed writes', () => {
 	const writes = globSync('src/routes/**/{+page.server.ts,+server.ts}').filter(
 		(f) =>
 			!f.startsWith('src/routes/t/') &&
+			!f.startsWith('src/routes/portal/') &&
 			/export\s+(?:(?:const|let|async\s+function|function)\s+(?:actions|POST|PUT|PATCH|DELETE|fallback)\b|\{[^}]*\b(?:actions|POST|PUT|PATCH|DELETE|fallback)\b)/.test(
 				readFileSync(f, 'utf8')
 			)

@@ -18,6 +18,8 @@ export function testEnv(db: string, extra: Record<string, string> = {}): Record<
 		DATABASE_URL: swapDb(e.DATABASE_URL, db),
 		AUTH_DATABASE_URL: swapDb(e.AUTH_DATABASE_URL, db),
 		OWNER_DATABASE_URL: swapDb(e.OWNER_DATABASE_URL, db),
+		PORTAL_DATABASE_URL: swapDb(e.OWNER_DATABASE_URL, `${db}_portal`),
+		PORTAL_ENC_KEYS: `ptest:${Buffer.alloc(32, 7).toString('base64')}`,
 		REDIS_PREFIX: db,
 		S3_BUCKET: db.replace(/_/g, '-'),
 		TEST_MODE: '1',
@@ -38,7 +40,9 @@ export async function prepareDatabase(env: Record<string, string>): Promise<void
 	const admin = postgres(owner.toString(), { max: 1, onnotice: () => {} });
 	try {
 		await admin.unsafe(`drop database if exists ${db} with (force)`);
+		await admin.unsafe(`drop database if exists ${db}_portal with (force)`);
 		await admin.unsafe(`create database ${db}`);
+		await admin.unsafe(`create database ${db}_portal`);
 	} finally {
 		await admin.end();
 	}
@@ -47,7 +51,10 @@ export async function prepareDatabase(env: Record<string, string>): Promise<void
 	const { ensureBucket } = await import('../src/lib/server/storage');
 	const { closePools } = await import('../src/lib/server/db');
 	const { installTestLicence } = await import('./licence');
+	const { closePortalPool, migratePortal } = await import('../src/lib/server/portal/db');
 	try {
+		await migratePortal();
+		await closePortalPool();
 		await migrateDatabase();
 		await ensureBucket();
 		await installTestLicence();

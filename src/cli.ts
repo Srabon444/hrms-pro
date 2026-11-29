@@ -20,6 +20,8 @@ import { inviteLink } from './lib/server/invitations';
 import { log } from './lib/server/log';
 import { DEMO_LOCALE, seedDemo } from './lib/server/demo-seed';
 import { provisionTenant, seedTenant, syncSystemRoles } from './lib/server/platform/tenants';
+import { closePortalPool, migratePortal } from './lib/server/portal/db';
+import { auditBroken, createStaff } from './lib/server/portal/staff';
 import { closeQueues } from './lib/server/queue';
 import { closeRedis } from './lib/server/redis';
 import { NEUTRAL_LOCALE } from './lib/server/settings';
@@ -141,6 +143,29 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
 		console.error(`tenant ${t.slug} created; owner invitation: ${inviteLink(t.invitationToken)}`);
 	},
 
+	async 'portal-migrate'() {
+		await migratePortal();
+		log.info('portal migrations applied');
+	},
+
+	async 'portal-staff-add'(args) {
+		const email = flag(args, 'email');
+		const roles = flag(args, 'roles')?.split(',') ?? [];
+		if (!email || !roles.length || !process.env.PORTAL_URL)
+			throw new Error(
+				'usage: PORTAL_URL=https://portal.example.com portal-staff-add --email <email> --roles admin[,issuer,approver] [--name <name>]'
+			);
+		const { token } = await createStaff({ email, name: flag(args, 'name') ?? email, roles: roles as never }, null);
+		process.stdout.write(`${process.env.PORTAL_URL}/portal/setup/${token}\n`);
+	},
+
+	async 'portal-audit-verify'() {
+		const broken = await auditBroken();
+		if (broken === null) return void process.stdout.write('audit chain intact\n');
+		process.stdout.write(`audit chain broken at entry ${broken}\n`);
+		process.exitCode = 1;
+	},
+
 	async seed() {
 		if (process.env.NODE_ENV === 'production') throw new Error('seed refuses to run with NODE_ENV=production');
 		if (!testKeysLoaded()) throw new Error('seed needs the test licence keys: run it with npm run db:seed');
@@ -174,5 +199,5 @@ try {
 	log.error({ err }, `${name} failed`);
 	process.exitCode = 1;
 } finally {
-	await Promise.all([closePools(), closeRedis(), closeQueues()]);
+	await Promise.all([closePools(), closeRedis(), closeQueues(), closePortalPool()]);
 }

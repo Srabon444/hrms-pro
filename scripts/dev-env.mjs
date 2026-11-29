@@ -12,6 +12,7 @@ const secrets = {
 	owner_pw: randomBytes(18).toString('hex'),
 	minio_pw: randomBytes(18).toString('hex'),
 	enc_key: randomBytes(32).toString('base64'),
+	portal_key: randomBytes(32).toString('base64'),
 	metrics_token: randomBytes(24).toString('hex')
 };
 
