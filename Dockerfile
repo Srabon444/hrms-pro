@@ -5,7 +5,7 @@ RUN npm ci
 
 FROM deps AS build
 COPY . .
-RUN npx svelte-kit sync && npm run build
+RUN npm run release:prepare && npx svelte-kit sync && npm run build && npm run check:release
 
 FROM node:24-alpine AS runtime
 WORKDIR /app

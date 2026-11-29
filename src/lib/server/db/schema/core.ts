@@ -85,6 +85,30 @@ export const instance = pgTable(
 	(t) => [check('instance_single_ck', sql`${t.id} = 1`)]
 );
 
+export const licences = pgTable(
+	'licences',
+	{
+		id: uuid().primaryKey().defaultRandom(),
+		scope: text().notNull(),
+		boundTenantId: uuid().references(() => tenants.id, { onDelete: 'cascade' }),
+		licenceId: uuid().notNull(),
+		version: integer().notNull(),
+		document: text().notNull(),
+		installedAt: createdAt(),
+		removedAt: tstz()
+	},
+	(t) => [
+		unique('licences_version_uq').on(t.licenceId, t.version),
+		index('licences_live_idx')
+			.on(t.boundTenantId)
+			.where(sql`${t.removedAt} is null`),
+		check(
+			'licences_scope_ck',
+			sql`(${t.scope} = 'instance' and ${t.boundTenantId} is null) or (${t.scope} = 'tenant' and ${t.boundTenantId} is not null)`
+		)
+	]
+);
+
 export const platformAudit = pgTable('platform_audit', {
 	id: uuid().primaryKey().defaultRandom(),
 	actorUserId: uuid(),

@@ -27,6 +27,13 @@ export const SETTINGS_PAGES: SettingsPage[] = [
 		about: 'Turn the directory, birthdays and other optional parts on or off.'
 	},
 	{
+		href: 'licence',
+		label: 'Licence',
+		group: 'Organisation',
+		perm: 'settings.manage',
+		about: 'Licence status, what it allows, and installing a renewed licence.'
+	},
+	{
 		href: 'people',
 		label: 'People',
 		group: 'Organisation',

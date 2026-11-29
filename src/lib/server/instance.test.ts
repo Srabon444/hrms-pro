@@ -1,5 +1,6 @@
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { RELEASED_ON } from '../version';
 import { instanceIdOf, requestCode } from './instance';
 
 describe('instance identity', () => {
@@ -20,7 +21,8 @@ describe('instance identity', () => {
 			instance_id: id,
 			public_key: pub,
 			tenants: 2,
-			seats: 40
+			seats: 40,
+			released_on: RELEASED_ON
 		});
 	});
 });

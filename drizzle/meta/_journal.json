@@ -708,6 +708,13 @@
       "when": 1795920880815,
       "tag": "0100_instance_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1795923954824,
+      "tag": "0101_licences",
+      "breakpoints": true
     }
   ]
 }

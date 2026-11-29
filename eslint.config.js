@@ -22,6 +22,15 @@ export default ts.config(
 	},
 	{ files: ['src/lib/components/Markdown.svelte'], rules: { 'svelte/no-at-html-tags': 'off' } },
 	{
+		files: ['src/lib/server/licence*.ts'],
+		rules: {
+			'no-restricted-imports': [
+				'error',
+				{ patterns: [{ group: ['**/clock', '**/clock.ts'], message: 'Licence code reads the real time.' }] }
+			]
+		}
+	},
+	{
 		files: ['**/*.svelte', '**/*.svelte.ts'],
 		languageOptions: { parserOptions: { projectService: true, extraFileExtensions: ['.svelte'], parser: ts.parser } }
 	}

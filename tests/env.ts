@@ -46,9 +46,11 @@ export async function prepareDatabase(env: Record<string, string>): Promise<void
 	const { migrateDatabase } = await import('../src/lib/server/db/migrate');
 	const { ensureBucket } = await import('../src/lib/server/storage');
 	const { closePools } = await import('../src/lib/server/db');
+	const { installTestLicence } = await import('./licence');
 	try {
 		await migrateDatabase();
 		await ensureBucket();
+		await installTestLicence();
 	} finally {
 		await closePools();
 	}

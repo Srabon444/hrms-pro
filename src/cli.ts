@@ -1,4 +1,5 @@
-import { randomBytes } from 'node:crypto';
+import { createPrivateKey, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { eq } from 'drizzle-orm';
 import { hashPassword } from './lib/server/auth/password';
 import { createUser, findUserByEmail } from './lib/server/auth/users';
@@ -6,6 +7,8 @@ import { authPool, closePools } from './lib/server/db';
 import { migrateDatabase } from './lib/server/db/migrate';
 import { tenants, users } from './lib/server/db/schema';
 import { instanceIdentity } from './lib/server/instance';
+import { entitlements, installLicence, licenceSchema, readLicence, signLicence } from './lib/server/licence';
+import { testKeysLoaded } from './lib/server/licence-test-hook';
 import { inviteLink } from './lib/server/invitations';
 import { log } from './lib/server/log';
 import { DEMO_LOCALE, seedDemo } from './lib/server/demo-seed';
@@ -45,8 +48,23 @@ async function ensureUser(
 	return existing.id;
 }
 
+const flag = (args: string[], name: string) => {
+	const i = args.indexOf(`--${name}`);
+	if (i < 0) return undefined;
+	const value = args[i + 1];
+	if (!value || value.startsWith('--')) throw new Error(`--${name} needs a value`);
+	return value;
+};
+
+async function install(file: string) {
+	const { licence, result } = await installLicence(readFileSync(file, 'utf8'), null);
+	console.error(`licence ${licence.id} v${licence.version} for ${licence.customer}: ${result}`);
+}
+
 const commands: Record<string, (args: string[]) => Promise<void>> = {
-	async migrate() {
+	async migrate(args) {
+		const licence = flag(args, 'licence');
+		if (licence) readLicence(readFileSync(licence, 'utf8'));
 		await migrateDatabase();
 		await ensureBucket();
 		for (const t of await authPool().db.select({ id: tenants.id, slug: tenants.slug }).from(tenants)) {
@@ -54,6 +72,7 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
 			if (changed.added || changed.removed) log.info({ tenant: t.slug, ...changed }, 'system roles synced');
 		}
 		log.info('migrations applied');
+		if (licence) await install(licence);
 	},
 
 	async 'licence-info'() {
@@ -61,6 +80,33 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
 		process.stdout.write(
 			`instance id: ${me.instanceId}\nactive organisations: ${me.tenants}\nseats in use: ${me.seats}\nrequest code: ${me.requestCode}\n`
 		);
+	},
+
+	async 'licence-install'([file]) {
+		if (!file) throw new Error('usage: licence-install <file>');
+		await install(file);
+	},
+
+	async 'licence-issue'(args) {
+		const key = flag(args, 'key');
+		const kid = flag(args, 'kid');
+		const file = args.find((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'));
+		if (!key || !kid || !file) throw new Error('usage: licence-issue --key <pem> --kid <kid> <payload.json>');
+		const doc = signLicence(licenceSchema.parse(JSON.parse(readFileSync(file, 'utf8'))), [
+			{ kid, key: createPrivateKey(readFileSync(key)) }
+		]);
+		readLicence(doc);
+		process.stdout.write(`${doc}\n`);
+	},
+
+	async 'licence-check'() {
+		const rows = await authPool().db.select({ id: tenants.id, slug: tenants.slug }).from(tenants);
+		const all = await entitlements(rows.map((t) => t.id));
+		for (const t of rows) {
+			const e = all.get(t.id)!;
+			process.stdout.write(`${t.slug}\t${e.state}\t${e.reasons.join(',') || '-'}\t${e.licence?.id ?? '-'}\n`);
+		}
+		if ([...all.values()].some((e) => e.state === 'restricted')) process.exitCode = 1;
 	},
 
 	async 'create-platform-admin'([email, ...name]) {
@@ -88,6 +134,7 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
 
 	async seed() {
 		if (process.env.NODE_ENV === 'production') throw new Error('seed refuses to run with NODE_ENV=production');
+		if (!testKeysLoaded()) throw new Error('seed needs the test licence keys: run it with npm run db:seed');
 		process.env.TEST_MODE = '1';
 		const password = process.env.SEED_PASSWORD || randomBytes(12).toString('base64url');
 		await ensureUser('admin@hrms.local', 'Platform Admin', password, { isPlatformAdmin: true, resetPassword: true });
@@ -97,6 +144,7 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
 		await authPool().db.update(tenants).set({ name }).where(eq(tenants.id, tenant.id));
 		await withTenant(systemCtx(tenant.id), (tx) => seedTenant(tx, tenant.id, DEMO_LOCALE));
 		await seedDemo({ id: tenant.id, slug: tenant.slug, name }, password, ensureUser);
+		await (await import('../tests/licence')).installTestLicence();
 		console.error(
 			`seeded tenant /t/demo (${name}); users admin@hrms.local, owner@demo.local, hr@demo.local, finance@demo.local, payroll@demo.local, manager@demo.local, staff@demo.local; password: ${process.env.SEED_PASSWORD ? '(SEED_PASSWORD)' : password}`
 		);

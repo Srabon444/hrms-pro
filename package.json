@@ -4,8 +4,11 @@
 	"version": "0.0.1",
 	"type": "module",
 	"scripts": {
-		"dev": "vite dev",
-		"build": "vite build",
+		"dev": "NODE_OPTIONS='--import ./tests/licence-test-preload.mjs' vite dev",
+		"build": "node scripts/licence-release.mjs guard && vite build",
+		"build:e2e": "HRMS_E2E_BUILD=1 npm run build",
+		"release:prepare": "node scripts/licence-release.mjs prepare",
+		"check:release": "node scripts/licence-release.mjs check",
 		"preview": "vite preview",
 		"start": "node build",
 		"prepare": "svelte-kit sync || echo ''",
@@ -21,8 +24,8 @@
 		"cli": "tsx src/cli.ts",
 		"infra:up": "docker compose up -d postgres redis minio mailpit",
 		"infra:down": "docker compose down",
-		"worker": "node --import tsx src/worker.ts",
-		"db:seed": "tsx src/cli.ts seed"
+		"worker": "node --import ./tests/licence-test-preload.mjs --import tsx src/worker.ts",
+		"db:seed": "node --import ./tests/licence-test-preload.mjs --import tsx src/cli.ts seed"
 	},
 	"devDependencies": {
 		"@eslint/js": "^9.39.5",

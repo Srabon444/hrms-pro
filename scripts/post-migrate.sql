@@ -228,6 +228,8 @@ grant select, insert, update, delete on public.users, public.sessions, public.pa
 grant select, insert on public.platform_audit to hrms_auth;
 revoke all on public.instance from public, hrms_app, hrms_auth;
 grant select on public.instance to hrms_auth;
+revoke all on public.licences from public, hrms_app, hrms_auth;
+grant select, insert, update on public.licences to hrms_auth;
 revoke all on public.audit_registry, public.owner_row_tables from public, hrms_app, hrms_auth;
 grant select on public.audit_registry to hrms_app;
 

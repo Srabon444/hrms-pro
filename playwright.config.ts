@@ -11,14 +11,14 @@ export default defineConfig({
 	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 	webServer: [
 		{
-			command: 'npm run build && node build',
+			command: 'npm run build:e2e && node --import ./tests/licence-test-preload.mjs build',
 			url: `${E2E_URL}/healthz`,
 			reuseExistingServer: !process.env.CI,
 			timeout: 180_000,
 			env: { ...(process.env as Record<string, string>), ...e2eEnv }
 		},
 		{
-			command: 'node --import tsx tests/e2e/prepare-db.ts && node --import tsx src/worker.ts',
+			command: 'node --import tsx tests/e2e/prepare-db.ts && npm run worker',
 			wait: { stdout: /worker ready/ },
 			reuseExistingServer: !process.env.CI,
 			timeout: 60_000,
