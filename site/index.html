@@ -522,7 +522,9 @@
 							<p>
 								A change on a tenant whose licence is restricted answers 402, unless the route and action are on a
 								reviewed list (licence install, punches, exits, revoking access). Token endpoints such as SCIM, kiosk
-								pairing, e-signing, careers and invitations check the same licence.
+								pairing, e-signing, careers and invitations check the same licence. Adding people past the licensed
+								seats or organisations past its count answers 402, under a lock so two at once cannot both take the last
+								seat, and the API, SSO, SCIM, webhooks and platform AI follow the licensed features.
 							</p>
 						</div>
 					</li>

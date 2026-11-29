@@ -119,7 +119,21 @@ licence.
 - The app and worker cache each organisation's licence state for 60 seconds. A licence installed in Settings or on the
   platform page applies at once on that app server; one installed with the CLI reaches running processes within a
   minute.
-- Seats, jobs and features are not enforced yet; they follow in the next licensing release.
+- Seats: active employees plus active members without an employee record, across the server (per organisation on a
+  hosted server). A hire, rehire, accepted invitation, SCIM create, reactivation or unlink that goes past the licence
+  answers 402 "Your licence covers N people."; inviting a member checks the same count, but a new organisation's
+  owner invitation is sent even when seats are full. Exits and disabling free a seat.
+- Organisations: `create-tenant` and the platform page refuse a new organisation, or switching a suspended one back
+  on, past `max_tenants` and on a server with no valid licence, so install the licence before the first
+  `create-tenant`. A hosted licence has no cap.
+- Features: without `api` the REST API answers 403 `not_licensed`; without `scim` SCIM answers 403; without
+  `webhooks` no deliveries are queued and queued ones fail; without `sso` company sign-in is off and SSO enforcement
+  is skipped, so members sign in with passwords; without `ai_platform` the platform AI plan is unavailable.
+  Attendance device punches are part of attendance, not the API. With no licence at all the organisation is read only
+  as above, and features are not switched off on top of that.
+- Upgrades: `migrate` refuses to run a build released after a perpetual licence's updates date ("This version is
+  newer than your licence covers."). Keep the previous image, or pass the renewal with `migrate --licence`.
+- Background jobs are not checked against the licence yet; that follows in the next licensing release.
 - The supported production build is the Docker image. Its build runs `npm run release:prepare`, which removes the test
   key hook, and `npm run check:release`, which fails if any test key material is left. `npm run build` refuses to run
   until the hook is removed; tests use `npm run build:e2e`. `TEST_MODE`, the fixture route and `db:seed` work only
