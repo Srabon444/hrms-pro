@@ -1,8 +1,8 @@
 import { error } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { toGrantMap, type GrantMap } from '../../rbac/grants';
 import type { Permission, Scope } from '../../rbac/permissions';
-import { membershipRoles, rolePermissions, roles } from '../db/schema';
+import { membershipRoles, memberships, rolePermissions, roles } from '../db/schema';
 import { withTenant, type TenantCtx, type Tx } from '../tenancy';
 
 export type Access = {
@@ -32,9 +32,34 @@ export async function readAccess(
 		.innerJoin(roles, eq(roles.id, membershipRoles.roleId))
 		.leftJoin(rolePermissions, eq(rolePermissions.roleId, roles.id))
 		.where(eq(membershipRoles.membershipId, membership.id));
+	return accessFrom(base, rows);
+}
+
+export type RoleGrantRow = { key: string; permission: string | null; scope: string | null };
+
+export function accessFrom(base: { membershipId: string; employeeId: string | null }, rows: RoleGrantRow[]): Access {
 	const roleKeys = [...new Set(rows.map((r) => r.key))];
 	const grants = toGrantMap(rows.filter((r) => r.permission && r.scope) as { permission: string; scope: string }[]);
 	return { ...base, grants, roleKeys, isOwner: roleKeys.includes('owner') };
+}
+
+export async function activeAccessOf(tx: Tx, membershipIds: string[]): Promise<Access[]> {
+	if (!membershipIds.length) return [];
+	const rows = await tx
+		.select({
+			id: memberships.id,
+			employeeId: memberships.employeeId,
+			key: roles.key,
+			permission: rolePermissions.permission,
+			scope: rolePermissions.scope
+		})
+		.from(memberships)
+		.innerJoin(membershipRoles, eq(membershipRoles.membershipId, memberships.id))
+		.innerJoin(roles, eq(roles.id, membershipRoles.roleId))
+		.leftJoin(rolePermissions, eq(rolePermissions.roleId, roles.id))
+		.where(and(inArray(memberships.id, membershipIds), eq(memberships.status, 'active')));
+	const byMember = Map.groupBy(rows, (r) => r.id);
+	return [...byMember].map(([id, list]) => accessFrom({ membershipId: id, employeeId: list[0].employeeId }, list));
 }
 
 export const loadAccess = (tenantId: string, membership: { id: string; status: string; employeeId: string | null }) =>

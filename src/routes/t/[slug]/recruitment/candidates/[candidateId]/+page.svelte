@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Attachments from '#lib/components/Attachments.svelte';
+	import Discussion from '#lib/components/Discussion.svelte';
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Field from '#lib/components/ui/Field.svelte';
@@ -289,3 +290,12 @@
 		{/each}
 	</ol>
 </section>
+
+<div class="max-w-3xl">
+	<Discussion
+		discussion={data.discussion}
+		{form}
+		refresh={`/t/${data.tenant.slug}/recruitment/candidates/${c.id}#discussion`}
+		title="Hiring discussion"
+	/>
+</div>

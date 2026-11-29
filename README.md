@@ -182,7 +182,12 @@ Vitest · Playwright · Docker.
   can read, and moderators work a report queue that shows only the reported message, never the rest of a private
   conversation. A compliance export (`chat.export`, owner only by default) needs a reason, up to 50 people and a
   period of up to a year, and a second person with export access to approve it; the requester can download the CSV
-  (including direct messages, edits and removed messages) for 7 days, and every step is audited.
+  (including direct messages, edits and removed messages) for 7 days, and every step is audited. Tickets, projects,
+  candidates and expense claims carry a discussion on their page for the people who can open that record: ticket
+  handlers (never the requester), the project team, recruiters (never the candidate when they are staff), and the
+  claimant with their approvers and payers. Discussions refresh on demand, notify up to 10 of the people already in
+  them plus the ticket assignee or the claimant (only those who can still open the record), let authors and
+  `chat.moderate` holders remove messages, and are deleted with their record.
 - **Surveys, eNPS and suggestion box.** HR builds short surveys (1 to 5 ratings, eNPS, one choice from a list,
   written answers) for everyone, a department or a branch, opens them, sends up to two reminders to people who have
   not answered and closes them. Anonymous surveys keep no link between a person and their answers: who answered and

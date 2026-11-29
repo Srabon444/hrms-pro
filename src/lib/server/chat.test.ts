@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { MODULES } from '../modules';
 import { NAV } from '../nav';
 import { isRestricted, SYSTEM_ROLES } from '../rbac/permissions';
-import { channelSchema, CHAT, messageSchema } from './chat';
+import { DISCUSSION_TYPES } from './db/schema/chat';
+import { bodySchema, channelSchema, CHAT, messageSchema } from './chat';
 
 const id = '00000000-0000-4000-8000-000000000001';
 
@@ -44,5 +45,11 @@ describe('chat input', () => {
 		expect(SYSTEM_ROLES.filter((r) => r.grants.some(([p]) => p === 'chat.export')).map((r) => r.key)).toEqual([
 			'owner'
 		]);
+	});
+
+	it('runs record discussions on tickets, projects, candidates and expenses with the chat message rules', () => {
+		expect(DISCUSSION_TYPES).toEqual(['ticket', 'project', 'candidate', 'expense']);
+		expect(bodySchema.parse(' a\r\nb ')).toBe('a\nb');
+		expect(bodySchema.safeParse('\u202e').success).toBe(false);
 	});
 });
