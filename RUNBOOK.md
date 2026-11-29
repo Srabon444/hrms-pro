@@ -107,7 +107,13 @@ licence.
 
 - States: `active`; `grace` after expiry, for the licence's grace days (14 by default); `restricted` after that, or
   when the licence is missing, for another server, not started, past its updates period, beyond its organisation
-  count, or when the server clock is more than 72 hours before the newest issue time (fix NTP).
+  count, or when the server clock is more than 72 hours before the clock floor (fix NTP).
+- Clock floor: the later of the newest licence issue time and a high-water mark kept in the database. The mark
+  follows the database clock but moves up at most 2 hours per hour of real time, so a clock that jumps ahead by mistake
+  moves the floor only a little and the organisation keeps working once NTP fixes it. The restricted notice shows the
+  floor and the server time. If the floor itself is wrong (a long forward jump), ask the vendor for a licence version
+  with `clock_reset_at`; installing it sets the mark to that signed time. Only a higher version of the installed
+  server licence carries it, and never a time later than its issue time.
 - Owners and HR admins see a banner in grace and restricted; a sandbox licence shows "Not for production" to everyone.
 - A restricted organisation is read only. Pages, exports and downloads keep working; every other change answers 402
   "Your licence does not allow changes. Ask the owner to renew it." (a form returns to its page with that message).
@@ -122,7 +128,11 @@ licence.
 - Seats: active employees plus active members without an employee record, across the server (per organisation on a
   hosted server). A hire, rehire, accepted invitation, SCIM create, reactivation or unlink that goes past the licence
   answers 402 "Your licence covers N people."; inviting a member checks the same count, but a new organisation's
-  owner invitation is sent even when seats are full. Exits and disabling free a seat.
+  owner invitation is sent even when seats are full. Exits and disabling free a seat. The hourly lifecycle also counts
+  seats; when more people are active than the licence covers (for example after a direct database import), owners
+  see a seats notice and the organisation shows grace for 14 days. Nobody is removed. Adding people stays refused
+  until the count is back under the licence. The count runs again when a licence is installed or an organisation is
+  reactivated, and otherwise the notice clears on the next hourly run.
 - Organisations: `create-tenant` and the platform page refuse a new organisation, or switching a suspended one back
   on, past `max_tenants` and on a server with no valid licence, so install the licence before the first
   `create-tenant`. A hosted licence has no cap.
