@@ -19,7 +19,7 @@ export async function hit(bucket: string, id: string, limit: number, windowMs: n
 
 const local = new Map<string, { count: number; resetAt: number }>();
 
-function localHit(bucket: string, id: string, limit: number, windowMs: number): Hit {
+export function localHit(bucket: string, id: string, limit: number, windowMs: number): Hit {
 	const now = Date.now();
 	if (local.size > 10_000) for (const [k, w] of local) if (w.resetAt <= now) local.delete(k);
 	const key = `${bucket}:${id}`;

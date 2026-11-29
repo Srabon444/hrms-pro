@@ -1,5 +1,5 @@
 import { error, redirect } from '@sveltejs/kit';
-import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
+import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks';
 import { randomUUID } from 'node:crypto';
 import { LAST_TENANT_COOKIE, SESSION_COOKIE, setLastTenant } from '#lib/server/auth/cookies.ts';
 import { validateSession } from '#lib/server/auth/session.ts';
@@ -8,6 +8,10 @@ import { config } from '#lib/server/config.ts';
 import { licenceBlocks, licenceRefusal } from '#lib/server/licence-gate.ts';
 import { hasFeature, pathsOpen } from '#lib/server/licence.ts';
 import { log } from '#lib/server/log.ts';
+import { PORTAL_COOKIE } from '#lib/server/portal/cookies.ts';
+import { appRole } from '#lib/server/portal/config.ts';
+import { portalAccess } from '#lib/server/portal/guard.ts';
+import { staffSession } from '#lib/server/portal/staff.ts';
 import { httpDuration } from '#lib/server/metrics.ts';
 import { loadAccess } from '#lib/server/rbac/access.ts';
 import { hitOrLocal } from '#lib/server/ratelimit.ts';
@@ -32,10 +36,26 @@ async function mutationLimit(userId: string): Promise<Response | null> {
 
 const FORM_TYPES = new Set(['application/x-www-form-urlencoded', 'multipart/form-data']);
 
+const unsupported = (request: Request, pathname: string) => {
+	const type = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
+	return !SAFE_METHODS.has(request.method) && !pathname.startsWith('/api/') && !FORM_TYPES.has(type);
+};
+
+const portalRoute: Handle = async ({ event, resolve }) => {
+	if (event.route.id === '/') redirect(303, '/portal');
+	if (!event.route.id?.startsWith('/portal')) return new Response('Not found', { status: 404 });
+	if (unsupported(event.request, event.url.pathname)) return new Response('Unsupported content type', { status: 415 });
+	event.locals.staff = await staffSession(event.cookies.get(PORTAL_COOKIE));
+	const access = portalAccess(event.route.id, event.locals.staff);
+	if (access === 'missing') return new Response('Not found', { status: 404 });
+	if (access === 'sign_in') redirect(303, '/portal/login');
+	if (access === 'forbidden') error(403, 'Only portal admins can open this page.');
+	return resolve(event);
+};
+
 const route: Handle = async ({ event, resolve }) => {
-	const type = event.request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
-	if (!SAFE_METHODS.has(event.request.method) && !event.url.pathname.startsWith('/api/') && !FORM_TYPES.has(type))
-		return new Response('Unsupported content type', { status: 415 });
+	if (event.route.id?.startsWith('/portal')) error(404, 'Not found');
+	if (unsupported(event.request, event.url.pathname)) return new Response('Unsupported content type', { status: 415 });
 	event.locals.user = await validateSession(event.cookies.get(SESSION_COOKIE)).catch((err) => {
 		log.error({ err, requestId: event.locals.requestId }, 'session validation failed');
 		return null;
@@ -91,10 +111,17 @@ const route: Handle = async ({ event, resolve }) => {
 	return resolve(event);
 };
 
+export const init: ServerInit = () => {
+	appRole();
+};
+
 export const handle: Handle = async ({ event, resolve }) => {
 	const started = performance.now();
 	event.locals.requestId = randomUUID();
-	const response = await withTestNow(event.request.headers.get('x-test-now'), () => route({ event, resolve }));
+	const response =
+		appRole() === 'portal'
+			? await portalRoute({ event, resolve })
+			: await withTestNow(event.request.headers.get('x-test-now'), () => route({ event, resolve }));
 	for (const [k, v] of Object.entries(securityHeaders)) if (!response.headers.has(k)) response.headers.set(k, v);
 	response.headers.set('x-request-id', event.locals.requestId);
 	if (event.url.protocol === 'https:')

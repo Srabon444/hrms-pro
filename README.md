@@ -291,6 +291,10 @@ Vitest · Playwright · Docker.
   only apart from a reviewed list of security and attendance writes. Seats, the organisation count, licensed
   features (API, SSO, SCIM, webhooks, platform AI), licensed suites and modules, background jobs, a clock floor, and
   the updates period of a perpetual licence are enforced. See RUNBOOK "Licence".
+- **Licence portal.** A separate deployment (`APP_ROLE=portal`) with its own database for vendor staff: password and
+  required two-factor sign-in, recovery codes, lockout, roles (issuer, approver, admin) and an audit log chained
+  with a keyed hash.
+  See RUNBOOK "Licence portal".
 - **Tested.** 1,000+ unit, integration and end-to-end tests run against real Postgres, Redis and MinIO; a shared leak
   helper checks that reads stay inside each viewer's scope and tenant.
 

@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { E2E_URL, e2eEnv } from './tests/e2e/env';
+import { E2E_PORTAL_PORT, E2E_PORTAL_URL, E2E_URL, e2eEnv } from './tests/e2e/env';
 
 export default defineConfig({
 	testDir: 'tests/e2e',
@@ -31,6 +31,19 @@ export default defineConfig({
 			reuseExistingServer: !process.env.CI,
 			timeout: 60_000,
 			env: { ...(process.env as Record<string, string>), ...e2eEnv, LOG_LEVEL: 'info' }
+		},
+		{
+			command: 'node build',
+			url: `${E2E_PORTAL_URL}/portal/healthz`,
+			reuseExistingServer: !process.env.CI,
+			timeout: 60_000,
+			env: {
+				...(process.env as Record<string, string>),
+				...e2eEnv,
+				APP_ROLE: 'portal',
+				PORT: String(E2E_PORTAL_PORT),
+				ORIGIN: E2E_PORTAL_URL
+			}
 		}
 	]
 });
