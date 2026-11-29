@@ -106,6 +106,13 @@ signature, the instance ID and the organisation, refuses a lower or reused versi
 licence, and one that has not started yet (install a renewal on or after its start day), then replaces the previous
 licence.
 
+- Online licences: the vendor sends an activation code (`HRMSC1.…`, one use, 7 days). Set `LICENCE_PORTAL_URL` to
+  the vendor's portal address (https only, public address), then enter the code under Settings → Licence "Activate"
+  or run `npm run cli -- licence-activate <code>`. The server signs the request with its instance key, receives a
+  lease and the licence, and installs both. An online licence without a lease is restricted ("not activated yet").
+  The lease lasts the licence's lease days; after that the organisation is in grace for the grace days, then
+  restricted. Settings → Licence shows the last contact and the lease end. A lost answer can be retried with the
+  same code from the same server; another server cannot use it.
 - States: `active`; `grace` after expiry, for the licence's grace days (14 by default); `restricted` after that, or
   when the licence is missing, for another server, not started, past its updates period, beyond its organisation
   count, or when the server clock is more than 72 hours before the clock floor (fix NTP).
@@ -202,9 +209,16 @@ The licence portal is for vendor staff, not customers. It runs from the same ima
 - Downloads: signed versions download as `licence-<id>-v<n>.hrmsl`; send the file to the customer, who installs it
   under Settings → Licence or with `licence-install`. Each signature (with the document hash and kids) and download
   is audited. One person signs at most 30 licences an hour.
-- Revoke: stops new versions, approvals and downloads, and rejects a waiting version. An offline install keeps its
-  file until it expires; online revocation arrives with activation. Signed versions and revoked licences cannot be
-  changed or deleted in the database.
+- Revoke: stops new versions, approvals, downloads and activations, and rejects a waiting version. An offline
+  install keeps its file until it expires; an online install keeps its lease until the lease ends. Signed versions
+  and revoked licences cannot be changed or deleted in the database.
+- Online activation: `PORTAL_LEASE_KEYS=e1:/run/secrets/lease-e1.pem` names one or two lease keys (lease class,
+  same rules as licence keys). On the page of a signed online licence, "Create activation code" shows a code once;
+  it works once within 7 days, for the install the licence is bound to. The app calls
+  `POST /portal/api/v1/activate`, signed with the install's key; the portal checks the code, the licence (online,
+  signed, not revoked) and the install, then signs a lease (sequence numbers rise per licence) and returns it with
+  the latest licence version. A newer activation replaces the older one. One address gets 10 attempts a minute.
+  Each code and activation is audited, and the page lists codes as not used yet, active, replaced or expired.
 - Staff (admins): add staff with roles and send them the setup link yourself; "Reset access" clears the password,
   authenticator and sessions and gives a new setup link; "Disable" ends their sessions and voids an unused setup
   link. You cannot disable yourself, and one active admin always stays. An admin can reset anyone, so the second
