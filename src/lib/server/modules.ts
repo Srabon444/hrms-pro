@@ -4,16 +4,39 @@ import { z } from 'zod';
 import { MODULE_IDS, moduleOn, overridesFor, type ModuleId, type ModuleOverrides } from '../modules';
 import type { Permission } from '../rbac/permissions';
 import { tenantSettings } from './db/schema';
+import { licensedModules } from './licence';
 import { can, requireMember, userCtx } from './rbac/access';
 import { withTenant, type TenantCtx, type Tx } from './tenancy';
 
 type TenantLocals = Parameters<typeof requireMember>[0];
 
-export async function moduleOverrides(tx: Tx): Promise<ModuleOverrides> {
+const licensedIn = (licensed: readonly string[] | '*') => (id: string) => licensed === '*' || licensed.includes(id);
+
+async function stored(tx: Tx) {
 	const [row] = await tx
-		.select({ modulesEnabled: tenantSettings.modulesEnabled, modulesDisabled: tenantSettings.modulesDisabled })
+		.select({
+			tenantId: tenantSettings.tenantId,
+			modulesEnabled: tenantSettings.modulesEnabled,
+			modulesDisabled: tenantSettings.modulesDisabled
+		})
 		.from(tenantSettings);
-	return row ?? { modulesEnabled: [], modulesDisabled: [] };
+	return row;
+}
+
+export async function moduleOverrides(tx: Tx): Promise<ModuleOverrides> {
+	const row = await stored(tx);
+	if (!row) return { modulesEnabled: [], modulesDisabled: [] };
+	const inPlan = licensedIn(await licensedModules(row.tenantId));
+	return {
+		modulesEnabled: row.modulesEnabled.filter(inPlan),
+		modulesDisabled: [...new Set([...row.modulesDisabled, ...MODULE_IDS.filter((id) => !inPlan(id))])]
+	};
+}
+
+export async function modulesInPlan(tx: Tx): Promise<ModuleId[]> {
+	const row = await stored(tx);
+	const inPlan = licensedIn(row ? await licensedModules(row.tenantId) : '*');
+	return MODULE_IDS.filter(inPlan);
 }
 
 export const modulesOn = async (tx: Tx): Promise<Set<ModuleId>> => {
@@ -32,9 +55,12 @@ export async function requireModule(locals: TenantLocals, module: ModuleId, perm
 export const modulesSchema = z.array(z.enum(MODULE_IDS)).transform((ids) => [...new Set(ids)]);
 
 export async function saveModules(ctx: TenantCtx, raw: string[]): Promise<void> {
-	const overrides = overridesFor(modulesSchema.parse(raw));
+	const wanted = modulesSchema.parse(raw);
 	await withTenant(ctx, async (tx) => {
-		const [row] = await tx.select({ id: tenantSettings.id }).from(tenantSettings);
-		await tx.update(tenantSettings).set(overrides).where(eq(tenantSettings.id, row.id));
+		const row = await stored(tx);
+		const inPlan = licensedIn(await licensedModules(row.tenantId));
+		const kept = MODULE_IDS.filter((id) => !inPlan(id) && moduleOn(row, id));
+		const overrides = overridesFor([...wanted.filter(inPlan), ...kept]);
+		await tx.update(tenantSettings).set(overrides).where(eq(tenantSettings.tenantId, row.tenantId));
 	});
 }

@@ -9,6 +9,7 @@ import { AppError } from '../errors';
 import { ownBalances } from '../leave';
 import { myLeave, whoIsOut } from '../leave-requests';
 import { tenantToday } from '../lifecycle';
+import { pathsOpen } from '../licence';
 import { modulesOn } from '../modules';
 import { myPayslips } from '../payroll';
 import { can, userCtx, type requireMember } from '../rbac/access';
@@ -146,7 +147,7 @@ const TOOLS: Record<string, Tool> = {
 	my_payslip: {
 		about: "my_payslip(month): the asker's paid payslip net pay. Arg is a month as YYYY-MM, empty for the latest.",
 		run: mine(async (m, employeeId, arg) => {
-			if (!employeeId || !(await sendsPayroll(m)))
+			if (!employeeId || !(await pathsOpen(m.tenant.id, true))('payslips') || !(await sendsPayroll(m)))
 				return { text: 'Payslip data is not shared with AI in this company.', sources: [] };
 			const rows = await myPayslips(m);
 			const pick = MONTH.test(arg) ? rows.filter((r) => r.period === arg) : rows.slice(0, 1);

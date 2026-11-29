@@ -18,11 +18,13 @@
 	<Alert message={form?.message} />
 	{#if form && 'saved' in form}<Alert tone="info" message="Modules saved." />{/if}
 	{#each MODULE_IDS as id (id)}
+		{@const inPlan = data.inPlan.includes(id)}
 		<label class="flex items-start gap-3">
-			<input type="checkbox" name="modules" value={id} checked={data.on.includes(id)} class="mt-1" />
+			<input type="checkbox" name="modules" value={id} checked={data.on.includes(id)} disabled={!inPlan} class="mt-1" />
 			<span>
 				<span class="block text-sm font-medium text-slate-800">{MODULES[id].label}</span>
 				<span class="block text-sm text-slate-600">{MODULES[id].about}</span>
+				{#if !inPlan}<span class="block text-sm text-amber-700" data-testid="not-in-plan">Not in your plan</span>{/if}
 			</span>
 		</label>
 	{/each}

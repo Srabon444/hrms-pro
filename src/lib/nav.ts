@@ -199,8 +199,14 @@ export const SETTINGS_PAGES: SettingsPage[] = [
 	}
 ];
 
-export const allowedSettingsPages = (allowed: (perm: Permission) => boolean, modules: Set<ModuleId>): SettingsPage[] =>
-	SETTINGS_PAGES.filter((p) => (!p.module || modules.has(p.module)) && [p.perm].flat().some(allowed));
+export const allowedSettingsPages = (
+	allowed: (perm: Permission) => boolean,
+	modules: Set<ModuleId>,
+	open: (path: string) => boolean
+): SettingsPage[] =>
+	SETTINGS_PAGES.filter(
+		(p) => open(`settings/${p.href}`) && (!p.module || modules.has(p.module)) && [p.perm].flat().some(allowed)
+	);
 
 export type NavItem = {
 	href: string;

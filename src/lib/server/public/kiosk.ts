@@ -247,7 +247,7 @@ export async function kioskPunch(k: Kiosk, raw: Record<string, string>) {
 		);
 		if (!h?.pin || !ok) return { refused: 'no_match', keys, attempt, h } satisfies Refused;
 		await closed(redisReady().then((r) => r.del(keys.fails, keys.level)));
-		const access = await readAccess(tx, {
+		const access = await readAccess(tx, k.tenantId, {
 			id: h.membership_id,
 			status: h.membership_status,
 			employeeId: h.employee_id

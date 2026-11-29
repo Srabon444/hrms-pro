@@ -496,7 +496,7 @@ describe('broken secrets and private details', () => {
 		await drain(hook.id, capture(500).send);
 		await deleteWebhook(who.own, hook.id);
 		const audit = await ownerPool().sql<{ v: unknown }[]>`
-			select new_values as v from audit_log where table_name = 'webhook_endpoints' and row_id = ${hook.id} and event is not null`;
+			select new_values as v from audit_log where table_name = 'webhook_endpoints' and row_id = ${hook.id} and event is not null order by created_at`;
 		expect(audit.map((a) => a.v)).toEqual([
 			{ host: 'hooks.example.com', events: 'employee.created' },
 			{ host: 'hooks.example.com' }
