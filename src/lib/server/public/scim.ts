@@ -8,7 +8,7 @@ import { config } from '../config';
 import { authPool } from '../db';
 import { membershipRoles, memberships, roles, ssoDomains, users } from '../db/schema';
 import { AppError } from '../errors';
-import { assertWritable } from '../licence';
+import { assertSeats, assertWritable, hasFeature, lockSeats } from '../licence';
 import { advisoryLock, LOCK } from '../locks';
 import { closeStreams } from '../live-bus';
 import { log } from '../log';
@@ -204,6 +204,7 @@ async function createUser(ctx: Ctx, body: unknown) {
 	const userId = await globalUser(input.userName, cleanName(input));
 	const sys = systemCtx(ctx.tenantId);
 	const row = await withTenant(sys, async (tx) => {
+		if (input.active) await lockSeats(tx, ctx.tenantId);
 		await advisoryLock(tx, LOCK.scim, `${ctx.tenantId}:${userId}`);
 		const [taken] = await tx
 			.select({ id: memberships.id })
@@ -211,6 +212,7 @@ async function createUser(ctx: Ctx, body: unknown) {
 			.where(eq(memberships.userId, userId))
 			.for('update');
 		if (taken) throw new ScimError(409, 'That user already exists here.', 'uniqueness');
+		if (input.active) await assertSeats(tx, ctx.tenantId, 1);
 		const id = await addMember(tx, ctx.tenantId, userId, []);
 		if (!input.active)
 			await tx.update(memberships).set({ status: 'disabled', disabledBy: 'scim' }).where(eq(memberships.id, id));
@@ -223,9 +225,15 @@ async function createUser(ctx: Ctx, body: unknown) {
 async function setActive(ctx: Ctx, id: string, want: boolean | undefined) {
 	const sys = systemCtx(ctx.tenantId);
 	const { row, userId } = await withTenant(sys, async (tx) => {
+		if (want === true) await lockSeats(tx, ctx.tenantId);
 		await one(tx, id);
 		const [m] = await tx
-			.select({ status: memberships.status, disabledBy: memberships.disabledBy, userId: memberships.userId })
+			.select({
+				status: memberships.status,
+				disabledBy: memberships.disabledBy,
+				userId: memberships.userId,
+				employeeId: memberships.employeeId
+			})
 			.from(memberships)
 			.where(eq(memberships.id, id))
 			.for('update');
@@ -246,6 +254,7 @@ async function setActive(ctx: Ctx, id: string, want: boolean | undefined) {
 		}
 		if (want === true && m.status === 'disabled' && m.disabledBy === 'scim') {
 			await assertWritable(ctx.tenantId);
+			if (!m.employeeId) await assertSeats(tx, ctx.tenantId, 1);
 			await tx.update(memberships).set({ status: 'active', disabledBy: null }).where(eq(memberships.id, id));
 			await auditEvent(tx, sys, 'memberships', id, 'scim.reactivate');
 			return { row: await one(tx, id), userId: null };
@@ -413,6 +422,7 @@ export async function scimRequest(request: Request, path: string, ip: string): P
 	if (!SCIM_TOKEN.test(token)) return failed();
 	const found = await lookupToken('scim', sha256(token));
 	if (!found || !(await activeTenant(found.tenantId))) return failed();
+	if (!(await hasFeature(found.tenantId, 'scim'))) return scimError(403, 'Your licence does not include provisioning.');
 	const limited = await hitOrLocal('scim', found.id, SCIM_PER_MIN, 60_000);
 	if (!limited.ok)
 		return scimError(429, 'Too many requests.', undefined, { 'retry-after': String(limited.retryAfter) });

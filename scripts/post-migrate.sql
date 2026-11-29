@@ -372,7 +372,7 @@ as $$
 			where m.status = 'active' and m.employee_id is null and (p_tenant is null or m.tenant_id = p_tenant))
 $$;
 revoke all on function public.licence_usage(uuid) from public;
-grant execute on function public.licence_usage(uuid) to hrms_auth;
+grant execute on function public.licence_usage(uuid) to hrms_auth, hrms_app;
 
 create or replace function public.revoke_user_calendar_feeds(p_user_id uuid) returns integer
 language plpgsql security definer

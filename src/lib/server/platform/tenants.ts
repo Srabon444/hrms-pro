@@ -15,7 +15,7 @@ import {
 } from '../db/schema';
 import { AppError } from '../errors';
 import { createInvitation, invitationMail } from '../invitations';
-import { bustLicences } from '../licence';
+import { bustLicences, tenantSlot } from '../licence';
 import { closeStreams } from '../live-bus';
 import { seedLeaveTypes } from '../leave-types';
 import { sendMail } from '../mail';
@@ -101,11 +101,15 @@ export async function provisionTenant(
 	actorUserId: string | null
 ): Promise<{ tenantId: string; slug: string; invitationToken: string }> {
 	const input = tenantInputSchema.parse(raw);
-	const [t] = await authPool()
-		.db.insert(tenants)
-		.values({ slug: input.slug, name: input.name })
-		.onConflictDoNothing({ target: tenants.slug })
-		.returning({ id: tenants.id });
+	const assertRoom = await tenantSlot();
+	const [t] = await authPool().db.transaction(async (tx) => {
+		await assertRoom(tx);
+		return tx
+			.insert(tenants)
+			.values({ slug: input.slug, name: input.name })
+			.onConflictDoNothing({ target: tenants.slug })
+			.returning({ id: tenants.id });
+	});
 	if (!t) throw new AppError('slug_taken', 'That organisation URL is already taken', 409);
 	const invite = await withTenant(systemCtx(t.id), async (tx) => {
 		const roleIds = await seedTenant(tx, t.id, input.locale);
@@ -124,11 +128,12 @@ export async function provisionTenant(
 }
 
 export async function setTenantStatus(tenantId: string, status: 'active' | 'suspended', actorUserId: string) {
-	const [row] = await authPool()
-		.db.update(tenants)
-		.set({ status })
-		.where(eq(tenants.id, tenantId))
-		.returning({ id: tenants.id });
+	const assertRoom = status === 'active' ? await tenantSlot() : null;
+	const [row] = await authPool().db.transaction(async (tx) => {
+		const [was] = await tx.select({ status: tenants.status }).from(tenants).where(eq(tenants.id, tenantId));
+		if (assertRoom && was && was.status !== 'active') await assertRoom(tx);
+		return tx.update(tenants).set({ status }).where(eq(tenants.id, tenantId)).returning({ id: tenants.id });
+	});
 	if (!row) throw new AppError('tenant_not_found', 'Organisation not found', 404);
 	await authPool()
 		.db.insert(platformAudit)

@@ -37,6 +37,8 @@ import {
 	WEBHOOK_MAX_ENDPOINTS,
 	type Sender
 } from '../../src/lib/server/webhooks';
+import { FEATURES } from '../../src/lib/server/licence';
+import { withLicence } from '../licence';
 import { createTenant, createUser, TEST_LOCALE } from './helpers';
 
 type Member = ReturnType<typeof requireMember>;
@@ -289,6 +291,15 @@ describe('emitting events', () => {
 		});
 		await addHoliday(sys(), { date: day, name: 'Surprise day' });
 		expect((await deliveriesFor(leave.id)).map((d) => d.data.leaveRequestId)).toEqual([asked]);
+	});
+
+	it('writes nothing when the licence does not include webhooks', async () => {
+		await wipe();
+		await endpoint('own', URL_A, ['employee.created']);
+		await withLicence({ features: FEATURES.filter((f) => f !== 'webhooks') }, async () => {
+			await hire(tenant, 'Una Unlicensed');
+		});
+		expect(await deliveries()).toEqual([]);
 	});
 
 	it('writes nothing when the change rolls back', async () => {

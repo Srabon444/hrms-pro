@@ -85,6 +85,6 @@ describe('instance identity', () => {
 		expect((await usage(null)).seats).toBeGreaterThanOrEqual(3);
 		await sql`update tenants set status = 'suspended' where id = ${t.id}`;
 		expect(await usage(t.id)).toEqual({ tenants: 0, seats: 3 });
-		await expect(appPool().sql`select * from licence_usage(null)`).rejects.toThrow(/permission denied/);
+		expect((await appPool().sql<{ seats: number }[]>`select seats from licence_usage(${t.id})`)[0].seats).toBe(3);
 	});
 });

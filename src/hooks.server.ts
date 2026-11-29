@@ -6,6 +6,7 @@ import { validateSession } from '#lib/server/auth/session.ts';
 import { withTestNow } from '#lib/server/clock.ts';
 import { config } from '#lib/server/config.ts';
 import { licenceBlocks, licenceRefusal } from '#lib/server/licence-gate.ts';
+import { hasFeature } from '#lib/server/licence.ts';
 import { log } from '#lib/server/log.ts';
 import { httpDuration } from '#lib/server/metrics.ts';
 import { loadAccess } from '#lib/server/rbac/access.ts';
@@ -69,7 +70,8 @@ const route: Handle = async ({ event, resolve }) => {
 				access.tenant.ssoEnforced &&
 				!ssoHere &&
 				access.membership.status === 'active' &&
-				!(event.locals.access.isOwner && user.totpEnabled)
+				!(event.locals.access.isOwner && user.totpEnabled) &&
+				(await hasFeature(access.tenant.id, 'sso'))
 			)
 				redirect(303, `/sso/start?t=${access.tenant.id}&next=${here}`);
 			if (

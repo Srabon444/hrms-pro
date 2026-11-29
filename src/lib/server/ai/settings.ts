@@ -17,6 +17,7 @@ import {
 	type AiProvider
 } from '../db/schema';
 import { AppError } from '../errors';
+import { hasFeature } from '../licence';
 import { can, userCtx, type requireMember } from '../rbac/access';
 import { withTenant, type Tx } from '../tenancy';
 import { MODEL_ID } from './models';
@@ -25,9 +26,11 @@ import { AiError } from './providers';
 
 type Member = ReturnType<typeof requireMember>;
 
-export const platformOpen = (m: Member) => {
+export const platformOpen = async (m: Member) => {
 	const c = config();
-	return c.AI_PLATFORM_GEMINI && !!c.GEMINI_API_KEY && m.tenant.aiPlatform;
+	return (
+		c.AI_PLATFORM_GEMINI && !!c.GEMINI_API_KEY && m.tenant.aiPlatform && (await hasFeature(m.tenant.id, 'ai_platform'))
+	);
 };
 
 const aiFail = (err: unknown): never => {
@@ -54,7 +57,7 @@ export async function aiFeaturesOn(tx: Tx, m: Member): Promise<Record<AiFeature,
 			ownKey: sql<boolean>`${aiSettings.keyEnc} is not null`
 		})
 		.from(aiSettings);
-	if (!s?.enabled || !(s.ownKey || platformOpen(m))) return NO_AI;
+	if (!s?.enabled || !(s.ownKey || (await platformOpen(m)))) return NO_AI;
 	return { ask: !!s.features?.ask, ocr: !!s.features?.ocr, write: !!s.features?.write };
 }
 
@@ -89,7 +92,7 @@ export async function aiView(m: Member) {
 				() => [] as string[]
 			)
 		: [];
-	const platform = platformOpen(m);
+	const platform = await platformOpen(m);
 	return {
 		settings: {
 			enabled: s?.enabled ?? false,

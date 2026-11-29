@@ -149,8 +149,10 @@ describe('licence install', () => {
 		await setTenantStatus(inside.id, 'suspended', (await createUser()).id);
 		expect((await entitlement(inside.id)).state).toBe('active');
 		expect((await entitlement(beyond.id)).state).toBe('active');
-		await setTenantStatus(inside.id, 'active', (await createUser()).id);
-		expect((await entitlement(beyond.id)).reasons).toEqual(['tenant_cap']);
+		await expect(setTenantStatus(inside.id, 'active', (await createUser()).id)).rejects.toMatchObject({
+			code: 'tenant_cap'
+		});
+		expect((await entitlement(beyond.id)).state).toBe('active');
 		await installTestLicence();
 	});
 });

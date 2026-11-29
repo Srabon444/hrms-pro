@@ -9,6 +9,7 @@ import { now } from './clock';
 import { authPool } from './db';
 import { tenants, WEBHOOK_EVENTS, webhookDeliveries, webhookEndpoints, type WebhookEvent } from './db/schema';
 import { AppError } from './errors';
+import { hasFeature } from './licence';
 import { log } from './log';
 import type { Mail } from './mail';
 import { notify, sendAll } from './notifications';
@@ -65,7 +66,7 @@ export async function emitWebhook(
 	event: WebhookEvent,
 	items: Record<string, string>[]
 ): Promise<void> {
-	if (!items.length) return;
+	if (!items.length || !(await hasFeature(tenantId, 'webhooks'))) return;
 	const at = now().toISOString();
 	const rows = await tx.execute<{ id: string }>(sql`
 		insert into webhook_deliveries (tenant_id, endpoint_id, event, data, created_at, next_attempt_at)
@@ -132,10 +133,14 @@ export async function deliverWebhook(job: WebhookJob, send: Sender = safeFetch):
 			.returning();
 		if (!d) return null;
 		const [e] = await tx.select().from(webhookEndpoints).where(eq(webhookEndpoints.id, d.endpointId));
-		if (!e?.active) {
+		const licensed = await hasFeature(tenantId, 'webhooks');
+		if (!e?.active || !licensed) {
 			await tx
 				.update(webhookDeliveries)
-				.set({ status: 'failed', lastError: 'The endpoint is turned off.' })
+				.set({
+					status: 'failed',
+					lastError: licensed ? 'The endpoint is turned off.' : 'Your licence does not include webhooks.'
+				})
 				.where(eq(webhookDeliveries.id, d.id));
 			return null;
 		}

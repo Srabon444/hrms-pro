@@ -15,7 +15,7 @@ import { authPool } from './db';
 import { pgCode, UNIQUE_VIOLATION } from './db/errors';
 import { memberships, ssoConnections, ssoDomains, SSO_PROVIDERS, tenants, userIdentities, users } from './db/schema';
 import { AppError } from './errors';
-import { assertWritable, LICENCE_BLOCKED } from './licence';
+import { assertWritable, hasFeature, LICENCE_BLOCKED } from './licence';
 import { lookupToken } from './public/tokens';
 import { can, userCtx, type requireMember } from './rbac/access';
 import { redisReady, rkey } from './redis';
@@ -346,7 +346,7 @@ export async function startSso(input: {
 	invite?: string | null;
 }): Promise<{ url: string; bind: string }> {
 	const c = await activeConnection(input.tenantId);
-	if (!c) throw fail('sso_off', 404);
+	if (!c || !(await hasFeature(c.tenantId, 'sso'))) throw fail('sso_off', 404);
 	const state = randomToken();
 	const verifier = randomToken();
 	const nonce = randomToken();
@@ -453,7 +453,7 @@ export async function finishSso(
 	const p = JSON.parse(raw) as Pending;
 	if (!input.bind || !safeEqual(sha256(input.bind), p.bind)) throw fail('sso_failed');
 	const c = await activeConnection(p.tenantId);
-	if (!c || c.id !== p.connectionId) throw fail('sso_off', 404);
+	if (!c || c.id !== p.connectionId || !(await hasFeature(c.tenantId, 'sso'))) throw fail('sso_off', 404);
 	const idToken = await exchange(c, input.code, p.verifier).catch(() => {
 		throw fail('sso_failed');
 	});

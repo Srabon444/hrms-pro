@@ -2,6 +2,7 @@ import { eq, gte, lt, sql } from 'drizzle-orm';
 import { decrypt } from '../auth/crypto';
 import { now } from '../clock';
 import { config } from '../config';
+import { hasFeature } from '../licence';
 import { dateIn } from '../dates';
 import { authPool } from '../db';
 import { aiSettings, aiUsage, tenantSettings, tenants, type AiFeature, type AiProvider } from '../db/schema';
@@ -206,7 +207,7 @@ async function planFor(who: Who, feature: UsageFeature): Promise<Plan> {
 		};
 	const c = config();
 	if (!c.AI_PLATFORM_GEMINI || !c.GEMINI_API_KEY) throw new AiError('no_key');
-	if (!who.aiPlatform) throw new AiError('unavailable');
+	if (!who.aiPlatform || !(await hasFeature(who.tenantId, 'ai_platform'))) throw new AiError('unavailable');
 	return {
 		...base,
 		provider: 'gemini',

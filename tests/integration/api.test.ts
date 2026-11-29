@@ -16,6 +16,8 @@ import { API_AUTH_FAILS_PER_IP_HOUR, API_PER_KEY_MIN, apiRequest } from '../../s
 import { loadAccess, type requireMember } from '../../src/lib/server/rbac/access';
 import { closeRedis, redisReady, rkey } from '../../src/lib/server/redis';
 import { systemCtx, withTenant } from '../../src/lib/server/tenancy';
+import { FEATURES } from '../../src/lib/server/licence';
+import { withLicence } from '../licence';
 import { createTenant, createUser, TEST_LOCALE } from './helpers';
 
 type Member = ReturnType<typeof requireMember>;
@@ -257,6 +259,15 @@ describe('the REST API', () => {
 		const doc = await apiRequest(new Request('http://localhost/api/v1/openapi.json'), 'openapi.json', IP);
 		expect(doc.status).toBe(200);
 		expect(((await doc.json()) as { openapi: string }).openapi).toBe('3.1.0');
+	});
+
+	it('answers 403 when the licence does not include the API', async () => {
+		await withLicence({ features: FEATURES.filter((f) => f !== 'api') }, async () => {
+			const res = await call(lead, 'employees');
+			expect(res.status).toBe(403);
+			expect(res.body.error).toBe('not_licensed');
+		});
+		expect((await call(lead, 'employees')).status).toBe(200);
 	});
 
 	it('follows the creator: a demoted creator narrows the key and a disabled one stops it', async () => {

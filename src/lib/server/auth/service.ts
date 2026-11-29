@@ -1,11 +1,11 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { now } from '../clock';
 import { config } from '../config';
 import { authPool } from '../db';
-import { invitations, passwordResets, tenants, users } from '../db/schema';
+import { invitations, memberships, passwordResets, tenants, users } from '../db/schema';
 import { AppError } from '../errors';
-import { assertWritable } from '../licence';
+import { assertSeats, assertWritable, lockSeats } from '../licence';
 import { sendMail } from '../mail';
 import { hit } from '../ratelimit';
 import { redisReady, rkey } from '../redis';
@@ -367,13 +367,20 @@ export type InvitationView = {
 	tenantSlug: string;
 	tenantName: string;
 	email: string;
+	employeeId: string | null;
 	userExists: boolean;
 };
 
 export async function loadInvitation(token: string): Promise<InvitationView | null> {
 	if (!token || token.length > 100) return null;
 	const [row] = await authPool()
-		.db.select({ tenantId: tenants.id, tenantSlug: tenants.slug, tenantName: tenants.name, email: invitations.email })
+		.db.select({
+			tenantId: tenants.id,
+			tenantSlug: tenants.slug,
+			tenantName: tenants.name,
+			email: invitations.email,
+			employeeId: invitations.employeeId
+		})
 		.from(invitations)
 		.innerJoin(tenants, eq(tenants.id, invitations.tenantId))
 		.where(
@@ -393,9 +400,26 @@ export async function acceptInvitation(token: string, userId: string): Promise<v
 	const inv = await loadInvitation(token);
 	if (inv) await assertWritable(inv.tenantId);
 	try {
-		await authPool().sql`select auth_accept_invitation(${sha256(token)}, ${userId})`;
+		await authPool().db.transaction(async (tx) => {
+			if (inv && !inv.employeeId) {
+				await lockSeats(tx, inv.tenantId);
+				const [held] = await tx
+					.select({ id: memberships.id })
+					.from(memberships)
+					.where(
+						and(
+							eq(memberships.tenantId, inv.tenantId),
+							eq(memberships.userId, userId),
+							or(eq(memberships.status, 'active'), isNotNull(memberships.employeeId))
+						)
+					);
+				await assertSeats(tx, inv.tenantId, held ? 0 : 1);
+			}
+			await tx.execute(sql`select auth_accept_invitation(${sha256(token)}, ${userId})`);
+		});
 	} catch (err) {
-		const msg = (err as Error).message;
+		if (err instanceof AppError) throw err;
+		const msg = `${(err as Error).message} ${(err as { cause?: Error }).cause?.message ?? ''}`;
 		if (msg.includes('invitation_email_mismatch'))
 			throw new AppError('invitation_email_mismatch', 'This invitation was sent to a different email address', 403);
 		if (msg.includes('invitation_invalid'))

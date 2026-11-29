@@ -2,11 +2,14 @@ import { sign, verify, type KeyObject } from 'node:crypto';
 import { and, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { RELEASED_ON } from '../version';
-import { authPool } from './db';
+import { authPool, ownerPool } from './db';
+import { pgCode } from './db/errors';
 import { licences, platformAudit, tenants } from './db/schema';
 import { AppError } from './errors';
 import { instanceKey } from './instance';
 import { licenceKeys } from './licence-keys';
+import { LOCK } from './locks';
+import type { Tx } from './tenancy';
 
 export const LICENCE_PREFIX = 'HRMSL1';
 export const LICENCE_MAX_BYTES = 16 * 1024;
@@ -146,6 +149,19 @@ const current = (docs: Licence[], now: number) =>
 	docs.filter((l) => Date.parse(l.starts_at) - CLOCK_TOLERANCE <= now).sort((a, b) => b.version - a.version)[0] ??
 	docs.sort((a, b) => a.version - b.version)[0];
 
+function instanceWindow(docs: Licence[], now: number): { inst: Licence | null; base: Window } {
+	const inst = current(
+		docs.filter((l) => l.scope === 'instance'),
+		now
+	);
+	if (!inst)
+		return { inst: null, base: { state: 'restricted', reasons: ['no_licence'], graceUntil: null, cause: null } };
+	const floor = Math.max(...docs.map((l) => Date.parse(l.issued_at)));
+	if (now < floor - CLOCK_TOLERANCE)
+		return { inst, base: { state: 'restricted', reasons: ['clock'], graceUntil: null, cause: inst } };
+	return { inst, base: windowOf(inst, now) };
+}
+
 export function evaluate(input: {
 	docs: Licence[];
 	instanceId: string;
@@ -157,10 +173,7 @@ export function evaluate(input: {
 	const docs = input.docs.filter(
 		(l) => l.instance_id === instanceId && (l.scope === 'instance' || l.tenant_id === tenantId)
 	);
-	const inst = current(
-		docs.filter((l) => l.scope === 'instance'),
-		now
-	);
+	const { inst, base } = instanceWindow(docs, now);
 	const host = inst?.host ?? false;
 	const none = (reason: string, licence: Licence | null = null): Entitlement => ({
 		state: 'restricted',
@@ -171,9 +184,6 @@ export function evaluate(input: {
 		host
 	});
 	if (!inst) return none('no_licence');
-	const floor = Math.max(...docs.map((l) => Date.parse(l.issued_at)));
-	if (now < floor - CLOCK_TOLERANCE) return none('clock', inst);
-	const base = windowOf(inst, now);
 	if (base.state === 'restricted') return { ...base, licence: inst, host };
 	if (!host) {
 		if (input.rank !== null && input.rank > (inst.max_tenants ?? 0)) return none('tenant_cap', inst);
@@ -267,6 +277,73 @@ export const LICENCE_BLOCKED = 'Your licence does not allow changes. Ask the own
 export async function assertWritable(tenantId: string): Promise<void> {
 	if ((await entitlement(tenantId)).state === 'restricted')
 		throw new AppError('licence_restricted', LICENCE_BLOCKED, 402);
+}
+
+export type Feature = (typeof FEATURES)[number];
+
+export const hasFeature = async (tenantId: string, feature: Feature): Promise<boolean> =>
+	(await entitlement(tenantId)).licence?.features.includes(feature) ?? true;
+
+export async function assertSeats(tx: Tx, tenantId: string, adding: number): Promise<void> {
+	const e = await entitlement(tenantId);
+	const limit = e.licence?.seats;
+	if (limit === undefined) return;
+	await tx.execute(sql`select pg_advisory_xact_lock(${LOCK.seats}, ${e.host ? sql`hashtext(${tenantId})` : sql`0`})`);
+	if (adding <= 0) return;
+	const [{ seats }] = await tx.execute<{ seats: number }>(
+		sql`select seats from licence_usage(${e.host ? tenantId : null})`
+	);
+	if (seats + adding > limit)
+		throw new AppError('seats_full', `Your licence covers ${limit} ${limit === 1 ? 'person' : 'people'}.`, 402);
+}
+
+export const lockSeats = (tx: Tx, tenantId: string) => assertSeats(tx, tenantId, 0);
+
+export const RELEASE_NOT_COVERED =
+	'This version is newer than your licence covers. Keep running the previous image or renew.';
+
+export async function assertReleaseCovered(incoming: string | null): Promise<void> {
+	const missing = (err: unknown) => (pgCode(err) === '42P01' ? [] : Promise.reject(err));
+	const [stored, [me]] = await Promise.all([
+		ownerPool().sql<
+			{ document: string }[]
+		>`select document from licences where removed_at is null and scope = 'instance'`.catch(missing),
+		ownerPool().sql<{ instanceId: string }[]>`select instance_id as "instanceId" from instance`.catch(missing)
+	]);
+	const docs = [...stored.map((r) => r.document), ...(incoming ? [incoming] : [])].flatMap((d) => {
+		try {
+			return [readLicence(d)];
+		} catch {
+			return [];
+		}
+	});
+	const inst = current(
+		docs.filter((l) => l.scope === 'instance' && (!me || l.instance_id === me.instanceId)),
+		Date.now()
+	);
+	if (inst?.updates_until && inst.updates_until < RELEASED_ON) throw new Error(RELEASE_NOT_COVERED);
+}
+
+export async function tenantSlot(): Promise<(tx: Tx) => Promise<void>> {
+	const [key, docs] = await Promise.all([verifiedKey(), liveDocs([])]);
+	const { inst, base } = instanceWindow(
+		docs.filter((l) => l.instance_id === key.instanceId),
+		Date.now()
+	);
+	if (!inst || base.state === 'restricted')
+		throw new AppError(
+			'licence_restricted',
+			'This server has no valid licence. Install one before adding an organisation.',
+			402
+		);
+	if (inst.host) return async () => {};
+	const max = inst.max_tenants ?? 0;
+	return async (tx) => {
+		await tx.execute(sql`select pg_advisory_xact_lock(${LOCK.tenants}, 0)`);
+		const [{ tenants: used }] = await tx.execute<{ tenants: number }>(sql`select tenants from licence_usage(null)`);
+		if (used >= max)
+			throw new AppError('tenant_cap', `Your licence covers ${max} organisation${max === 1 ? '' : 's'}.`, 402);
+	};
 }
 
 export async function installLicence(raw: string, actorUserId: string | null, opts: { scope?: Licence['scope'] } = {}) {
