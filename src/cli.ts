@@ -16,6 +16,7 @@ import {
 	signLicence
 } from './lib/server/licence';
 import { testKeysLoaded } from './lib/server/licence-test-hook';
+import { activateLicence } from './lib/server/licence-online';
 import { inviteLink } from './lib/server/invitations';
 import { log } from './lib/server/log';
 import { DEMO_LOCALE, seedDemo } from './lib/server/demo-seed';
@@ -96,6 +97,14 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
 	async 'licence-install'([file]) {
 		if (!file) throw new Error('usage: licence-install <file>');
 		await install(file);
+	},
+
+	async 'licence-activate'([code]) {
+		if (!code) throw new Error('usage: licence-activate <activation code>');
+		const { licence, activated } = await activateLicence(code, null);
+		console.error(
+			`licence ${licence.id} v${licence.version} for ${licence.customer}: ${activated ? 'activated' : 'unchanged'}`
+		);
 	},
 
 	async 'licence-issue'(args) {

@@ -241,7 +241,7 @@ describe('changing licences', () => {
 		).rejects.toThrow(/cannot change/);
 		await expect(sql()`delete from licence_versions where licence_id = ${licenceId}`).rejects.toThrow(/cannot change/);
 		await expect(sql()`truncate licence_versions`).rejects.toThrow(/cannot change/);
-		await expect(sql()`truncate licences, licence_versions`).rejects.toThrow(/cannot change|stay revoked/);
+		await expect(sql()`truncate licences, licence_versions, activations`).rejects.toThrow(/cannot change|stay revoked/);
 		await expect(downloadLicence('not-a-uuid', 1, issuer)).rejects.toThrow(/not found/);
 		await expect(licenceDetail('not-a-uuid')).rejects.toThrow(/not found/);
 	});

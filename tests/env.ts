@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { TEST_SIGNERS } from './licence-test-preload.mjs';
 
-function testSigningKey(): string {
-	const file = join(tmpdir(), 'hrms-portal-test-t1.pem');
-	writeFileSync(file, TEST_SIGNERS.licence.key.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
-	return `${TEST_SIGNERS.licence.kid}:${file}`;
+function testSigningKey(keyClass: keyof typeof TEST_SIGNERS): string {
+	const signer = TEST_SIGNERS[keyClass];
+	const file = join(tmpdir(), `hrms-portal-test-${signer.kid}.pem`);
+	writeFileSync(file, signer.key.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+	return `${signer.kid}:${file}`;
 }
 
 function swapDb(url: string | undefined, db: string): string {
@@ -30,7 +31,9 @@ export function testEnv(db: string, extra: Record<string, string> = {}): Record<
 		OWNER_DATABASE_URL: swapDb(e.OWNER_DATABASE_URL, db),
 		PORTAL_DATABASE_URL: swapDb(e.OWNER_DATABASE_URL, `${db}_portal`),
 		PORTAL_ENC_KEYS: `ptest:${Buffer.alloc(32, 7).toString('base64')}`,
-		PORTAL_LICENCE_KEYS: testSigningKey(),
+		PORTAL_LICENCE_KEYS: testSigningKey('licence'),
+		PORTAL_LEASE_KEYS: testSigningKey('lease'),
+		LICENCE_PORTAL_URL: 'http://localhost:4174',
 		REDIS_PREFIX: db,
 		S3_BUCKET: db.replace(/_/g, '-'),
 		TEST_MODE: '1',

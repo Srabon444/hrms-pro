@@ -10,14 +10,22 @@ import {
 	termsOfLicence
 } from '#lib/server/portal/licences.ts';
 import { AppError } from '#lib/server/errors.ts';
+import { createActivationCode, listActivations } from '#lib/server/portal/activations.ts';
 import { error } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params }) => {
 	try {
-		const licence = await licenceDetail(params.id);
+		const [licence, activations] = await Promise.all([licenceDetail(params.id), listActivations(params.id)]);
 		const current = licence.versions.find((v) => v.status !== 'rejected');
-		return { licence, terms: current ? termsOfLicence(current.payload) : null, choices: licenceChoices() };
+		const online = licence.versions.find((v) => v.status === 'signed')?.payload.mode === 'online';
+		return {
+			licence,
+			terms: current ? termsOfLicence(current.payload) : null,
+			choices: licenceChoices(),
+			online,
+			activations
+		};
 	} catch (err) {
 		if (err instanceof AppError && err.status === 404) error(404, err.message);
 		throw err;
@@ -47,6 +55,13 @@ export const actions: Actions = {
 		try {
 			await revokeLicence(params.id, locals.staff!);
 			return { done: 'Licence revoked.' };
+		} catch (err) {
+			return actionError(err, locals.requestId);
+		}
+	},
+	activationCode: async ({ params, locals }) => {
+		try {
+			return { code: await createActivationCode(params.id, locals.staff!) };
 		} catch (err) {
 			return actionError(err, locals.requestId);
 		}

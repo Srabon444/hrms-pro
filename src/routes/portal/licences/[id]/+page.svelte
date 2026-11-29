@@ -73,6 +73,42 @@
 	</ul>
 </section>
 
+{#if data.online}
+	<section class="panel space-y-3" aria-label="Online activation">
+		<h2 class="section-title">Online activation</h2>
+		{#if form && 'code' in form && form.code}
+			<p class="text-sm text-slate-700">Send this code to the customer. It works once, within 7 days.</p>
+			<p class="rounded-lg bg-slate-50 p-2 font-mono text-sm break-all" data-testid="activation-code">{form.code}</p>
+		{/if}
+		{#if !l.revokedAt && can('issuer')}
+			<form method="POST" action="?/activationCode" use:enhance>
+				<Button type="submit" variant="secondary">Create activation code</Button>
+			</form>
+		{/if}
+		<ul class="divide-y divide-slate-100 text-sm">
+			{#each data.activations as a (a.id)}
+				<li class="py-2" data-testid="activation-row">
+					<span class="font-medium text-slate-900">
+						{a.revokedAt
+							? 'Replaced'
+							: a.activatedAt
+								? 'Active'
+								: new Date(a.expiresAt) < new Date()
+									? 'Expired'
+									: 'Not used yet'}
+					</span>
+					<span class="text-slate-600">· created {day(String(a.createdAt))}</span>
+					{#if a.activatedAt}
+						<span class="break-all text-slate-600">
+							· activated {day(String(a.activatedAt))} by {a.appUrl} ({a.appVersion}), lease {a.seq}
+						</span>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	</section>
+{/if}
+
 {#if !l.revokedAt && can('issuer') && data.terms}
 	<form method="POST" action="?/revise" class="panel space-y-4" aria-label="New version" use:enhance>
 		<h2 class="section-title">Renew or change</h2>

@@ -3,7 +3,7 @@ import { AppError } from './errors';
 import { entitlement, LICENCE_BLOCKED } from './licence';
 
 export const RESTRICTED_WRITES: Record<string, readonly string[]> = {
-	'/t/[slug]/settings/licence': ['default'],
+	'/t/[slug]/settings/licence': ['install', 'activate'],
 	'/t/[slug]/notifications': ['read', 'readAll', 'prefs'],
 	'/t/[slug]/chat/[channelId]': ['leave'],
 	'/t/[slug]/attendance': ['punch'],

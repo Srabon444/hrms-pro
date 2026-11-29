@@ -51,6 +51,16 @@
 				<dt class="text-slate-600">Features</dt>
 				<dd>{l.features.join(', ') || 'None'}</dd>
 			</div>
+			{#if l.mode === 'online'}
+				<div class="sm:col-span-2">
+					<dt class="text-slate-600">Online activation</dt>
+					<dd data-testid="licence-lease">
+						{data.lease
+							? `Activated · last contact ${data.lease.contact.slice(0, 10)} · lease until ${data.lease.until}`
+							: 'Not activated'}
+					</dd>
+				</div>
+			{/if}
 		{/if}
 	</dl>
 </section>
@@ -64,7 +74,7 @@
 				{data.requestCode}
 			</p>
 		{/if}
-		<form method="POST" enctype="multipart/form-data" class="mt-3 space-y-3">
+		<form method="POST" action="?/install" enctype="multipart/form-data" class="mt-3 space-y-3">
 			<label class="block text-sm text-slate-700">
 				Licence file
 				<input name="file" type="file" accept=".lic,.txt,text/plain" class="mt-1 block w-full text-sm" />
@@ -75,6 +85,19 @@
 				></textarea>
 			</label>
 			<Button type="submit">Install licence</Button>
+		</form>
+	</section>
+	<section class="mt-6 max-w-3xl panel" aria-label="Activate an online licence">
+		<h2 class="section-title">Activate an online licence</h2>
+		<p class="mt-1 text-sm text-slate-600">
+			Enter the activation code from your vendor. The server fetches its licence from the licence portal.
+		</p>
+		<form method="POST" action="?/activate" class="mt-3 space-y-3">
+			<label class="block text-sm text-slate-700">
+				Activation code
+				<input name="code" required maxlength={100} autocomplete="off" class="input mt-1 block w-full font-mono" />
+			</label>
+			<Button type="submit">Activate</Button>
 		</form>
 	</section>
 {/if}

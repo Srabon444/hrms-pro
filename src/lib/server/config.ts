@@ -31,6 +31,7 @@ export const configSchema = z
 		MAIL_FROM: z.string().min(3),
 		APP_URL: z.string().url(),
 		APP_ENC_KEYS: z.string().min(10),
+		LICENCE_PORTAL_URL: z.string().url().optional(),
 		METRICS_TOKEN: z.string().min(8),
 		LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 		TEST_MODE: bool,

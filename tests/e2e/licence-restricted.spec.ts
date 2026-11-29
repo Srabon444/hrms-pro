@@ -29,7 +29,7 @@ async function asOwner(browser: Browser, request: APIRequestContext) {
 	return { root, page, install, code };
 }
 
-test('staff issue an offline licence in the portal, a second person signs it, and the owner installs it', async ({
+test('staff issue an offline licence in the portal, a second signs it, the owner installs it, then activates it online', async ({
 	browser,
 	request
 }) => {
@@ -85,6 +85,41 @@ test('staff issue an offline licence in the portal, a second person signs it, an
 		owner.getByRole('status').filter({ hasText: `Licence for ${customer} (version 1) installed.` })
 	).toBeVisible();
 	await expect(owner.getByTestId('licence-state')).toHaveText('Active');
+
+	await issuer.goto(`${E2E_PORTAL_URL}/portal/licences`);
+	await issuer.getByTestId('licence-row').filter({ hasText: customer }).getByRole('link').first().click();
+	await issuer.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	const renew = issuer.getByRole('form', { name: 'New version' });
+	await renew.getByLabel('Mode').selectOption('online');
+	await renew.getByRole('button', { name: 'Issue new version' }).click();
+	await expect(issuer.getByRole('status').filter({ hasText: 'Version 2 waits for approval.' })).toBeVisible();
+	const licenceUrl = issuer.url();
+	await approver.goto(licenceUrl);
+	await approver.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	await approver.getByRole('button', { name: 'Approve and sign' }).click();
+	await expect(approver.getByRole('status').filter({ hasText: 'Approved and signed.' })).toBeVisible();
+	await issuer.reload();
+	await issuer.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	const online = issuer.getByRole('region', { name: 'Online activation' });
+	await online.getByRole('button', { name: 'Create activation code' }).click();
+	const activation = (await online.getByTestId('activation-code').textContent())!.trim();
+	expect(activation).toMatch(/^HRMSC1\./);
+	expect(await issuer.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+	await owner.reload();
+	await owner.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	await expect(owner.getByTestId('licence-lease')).toHaveCount(0);
+	const activate = owner.getByRole('region', { name: 'Activate an online licence' });
+	await activate.getByLabel('Activation code').fill(activation);
+	await activate.getByRole('button', { name: 'Activate' }).click();
+	await expect(
+		owner.getByRole('status').filter({ hasText: `Licence for ${customer} (version 2) activated.` })
+	).toBeVisible();
+	await expect(owner.getByTestId('licence-state')).toHaveText('Active');
+	await expect(owner.getByTestId('licence-lease')).toContainText('Activated');
+	expect(await owner.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await issuer.reload();
+	await expect(issuer.getByTestId('activation-row').first()).toContainText('Active');
 });
 
 test('a lapsed licence keeps the organisation readable but refuses changes until the owner renews', async ({

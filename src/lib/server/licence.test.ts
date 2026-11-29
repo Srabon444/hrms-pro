@@ -3,7 +3,16 @@ import { describe, expect, it } from 'vitest';
 import { signTest, testLicence } from '../../../tests/licence';
 import { TEST_SIGNERS } from '../../../tests/licence-test-preload.mjs';
 import { RELEASED_ON } from '../version';
-import { evaluate, licenceNotice, readLicence, signLicence, type Licence } from './licence';
+import {
+	evaluate,
+	licenceNotice,
+	readLease,
+	readLicence,
+	signLease,
+	signLicence,
+	type Lease,
+	type Licence
+} from './licence';
 import { licenceKeys } from './licence-keys';
 
 const INSTANCE = 'A'.repeat(43);
@@ -19,6 +28,29 @@ const tenantLic = (over: Partial<Licence> = {}) => {
 };
 const run = (docs: Licence[], now = NOW, rank: number | null = 1) =>
 	evaluate({ docs, instanceId: INSTANCE, tenantId: TENANT, rank, now });
+const lease = (l: Licence, over: Partial<Lease> = {}): Lease => ({
+	v: 1,
+	licence_id: l.id,
+	licence_version: l.version,
+	instance_id: INSTANCE,
+	seq: 1,
+	issued_at: at(-1),
+	expires_at: at(6),
+	status: 'active',
+	revoked_kids: [],
+	...over
+});
+const online = (leases: Lease[], over: Partial<Licence> = {}, now = NOW) => {
+	const l = lic({ mode: 'online', ...over });
+	return evaluate({
+		docs: [l],
+		leases: leases.map((x) => ({ ...x, licence_id: l.id })),
+		instanceId: INSTANCE,
+		tenantId: TENANT,
+		rank: 1,
+		now
+	});
+};
 const flip = (doc: string, i: number) => doc.slice(0, i) + (doc[i] === 'A' ? 'B' : 'A') + doc.slice(i + 1);
 
 describe('licence documents', () => {
@@ -70,6 +102,56 @@ describe('licence documents', () => {
 		expect(() => readLicence(sneak({ version: 3_000_000_000 }))).toThrow('licence is not valid');
 		expect(() => readLicence(sneak({ instance_id: ' '.repeat(43) }))).toThrow('licence is not valid');
 		expect(() => readLicence(sneak({ expires_at: at(-20) }))).toThrow('after starts_at');
+	});
+});
+
+describe('leases', () => {
+	it('reads back what the lease key signs and refuses licence keys, other prefixes and bad payloads', () => {
+		const payload = lease(lic(), { latest: signTest(lic()) });
+		const doc = signLease(payload, [TEST_SIGNERS.lease]);
+		expect(readLease(doc)).toEqual(payload);
+		expect(() => readLease(signLease(payload, [{ kid: 't1', key: TEST_SIGNERS.licence.key }]))).toThrow(
+			'lease signature is not valid'
+		);
+		expect(() => readLicence(doc)).toThrow('not a licence');
+		expect(() => readLease(signTest(lic()))).toThrow('not a lease');
+		expect(() => readLease(flip(doc, 12))).toThrow(/signature is not valid|not a lease/);
+		expect(() => signLease({ ...payload, status: 'rebind_required' }, [TEST_SIGNERS.lease])).toThrow('grace_until');
+		expect(() => signLease({ ...payload, grace_until: at(3) }, [TEST_SIGNERS.lease])).toThrow('grace_until');
+		expect(() => signLease({ ...payload, expires_at: at(-2) }, [TEST_SIGNERS.lease])).toThrow('after issued_at');
+		const sneak = Buffer.from(JSON.stringify({ ...payload, unlimited: true })).toString('base64url');
+		const sig = sign(null, Buffer.from(`HRMSE1.${sneak}`), TEST_SIGNERS.lease.key).toString('base64url');
+		expect(() => readLease(`HRMSE1.${sneak}.te1:${sig}`)).toThrow('lease is not valid');
+	});
+
+	it('makes an online licence active while its lease is fresh, then grace, then restricted', () => {
+		expect(online([lease(lic())])).toMatchObject({ state: 'active', reasons: [] });
+		const stale = online([lease(lic(), { expires_at: at(-2) })]);
+		expect(stale).toMatchObject({ state: 'grace', reasons: ['lease'] });
+		expect(stale.graceUntil?.toISOString()).toBe(at(12));
+		expect(online([lease(lic(), { expires_at: at(-15) })])).toMatchObject({ state: 'restricted', reasons: ['lease'] });
+		expect(online([lease(lic(), { instance_id: 'B'.repeat(43) })]).reasons).toEqual(['not_activated']);
+		expect(online([]).reasons).toEqual(['not_activated']);
+	});
+
+	it('restricts on a revoked lease and gives clones and rebinds a bounded grace', () => {
+		expect(online([lease(lic(), { status: 'revoked' })])).toMatchObject({ state: 'restricted', reasons: ['revoked'] });
+		const clone = online([lease(lic(), { status: 'clone_suspected' })]);
+		expect(clone).toMatchObject({ state: 'grace', reasons: ['clone'] });
+		expect(clone.graceUntil?.toISOString()).toBe(at(20));
+		expect(online([lease(lic(), { status: 'clone_suspected' })], {}, NOW + 21 * DAY).state).toBe('restricted');
+		const rebind = lease(lic(), { status: 'rebind_required', grace_until: at(3), expires_at: at(30) });
+		expect(online([rebind])).toMatchObject({ state: 'grace', reasons: ['rebind'] });
+		expect(online([rebind], {}, NOW + 4 * DAY)).toMatchObject({ state: 'restricted', reasons: ['rebind'] });
+	});
+
+	it('keeps the worse of the licence terms and the lease, and lets lease issue times raise the clock floor', () => {
+		const both = online([lease(lic(), { expires_at: at(-2) })], { expires_at: at(-1) });
+		expect(both).toMatchObject({ state: 'grace', reasons: ['expired', 'lease'] });
+		expect(both.graceUntil?.toISOString()).toBe(at(12));
+		expect(online([lease(lic())], { expires_at: at(-20) }).reasons).toEqual(['expired']);
+		expect(online([lease(lic(), { issued_at: at(5), expires_at: at(12) })]).reasons).toEqual(['clock']);
+		expect(licenceNotice(online([lease(lic(), { status: 'revoked' })]))).toBe('The vendor revoked this licence.');
 	});
 });
 

@@ -6,10 +6,10 @@ import { SUITES, suiteAllows, suiteOfPath } from '../rbac/suites';
 import { RELEASED_ON } from '../version';
 import { authPool, ownerPool } from './db';
 import { pgCode } from './db/errors';
-import { licences, platformAudit, tenants } from './db/schema';
+import { licenceLeases, licences, platformAudit, tenants } from './db/schema';
 import { AppError } from './errors';
 import { instanceKey } from './instance';
-import { licenceKeys } from './licence-keys';
+import { licenceKeys, type KeyClass } from './licence-keys';
 import { LOCK } from './locks';
 import type { Tx } from './tenancy';
 
@@ -70,6 +70,33 @@ export const licenceSchema = z
 	});
 
 export type Licence = z.infer<typeof licenceSchema>;
+
+export const LEASE_PREFIX = 'HRMSE1';
+export const LEASE_STATUSES = ['active', 'revoked', 'clone_suspected', 'rebind_required'] as const;
+const LEASE_MAX_BYTES = 3 * LICENCE_MAX_BYTES;
+
+export const leaseSchema = z
+	.strictObject({
+		v: z.literal(1),
+		licence_id: z.uuid(),
+		licence_version: z.int().min(1).max(1_000_000),
+		instance_id: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+		seq: z.int().min(1).max(1_000_000_000),
+		issued_at: when,
+		expires_at: when,
+		status: z.enum(LEASE_STATUSES),
+		grace_until: when.optional(),
+		revoked_kids: z.array(z.string().regex(/^[a-z0-9]{1,16}$/)).max(16),
+		latest: z.string().max(LICENCE_MAX_BYTES).optional()
+	})
+	.superRefine((l, ctx) => {
+		const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
+		if ((l.status === 'rebind_required') !== !!l.grace_until)
+			issue('grace_until is required for, and only for, rebind_required');
+		if (Date.parse(l.expires_at) <= Date.parse(l.issued_at)) issue('expires_at must be after issued_at');
+	});
+
+export type Lease = z.infer<typeof leaseSchema>;
 export type LicenceState = 'active' | 'grace' | 'restricted';
 export type Entitlement = {
 	state: LicenceState;
@@ -82,49 +109,65 @@ export type Entitlement = {
 	floor?: Date;
 };
 
-const invalid = (message: string) => new AppError('invalid_licence', message, 400);
+export const invalid = (message: string) => new AppError('invalid_licence', message, 400);
 
-export function signLicence(payload: Licence, signers: { kid: string; key: KeyObject }[]): string {
-	const body = Buffer.from(JSON.stringify(licenceSchema.parse(payload))).toString('base64url');
-	const message = Buffer.from(`${LICENCE_PREFIX}.${body}`);
-	return [
-		LICENCE_PREFIX,
-		body,
-		...signers.map((s) => `${s.kid}:${sign(null, message, s.key).toString('base64url')}`)
-	].join('.');
+type Signer = { kid: string; key: KeyObject };
+
+function signDocument(prefix: string, json: unknown, signers: Signer[]): string {
+	const body = Buffer.from(JSON.stringify(json)).toString('base64url');
+	const message = Buffer.from(`${prefix}.${body}`);
+	return [prefix, body, ...signers.map((s) => `${s.kid}:${sign(null, message, s.key).toString('base64url')}`)].join(
+		'.'
+	);
 }
+
+export const signLicence = (payload: Licence, signers: Signer[]): string =>
+	signDocument(LICENCE_PREFIX, licenceSchema.parse(payload), signers);
+
+export const signLease = (payload: Lease, signers: Signer[]): string =>
+	signDocument(LEASE_PREFIX, leaseSchema.parse(payload), signers);
 
 let ring: ReturnType<typeof licenceKeys> | undefined;
 const parsedDocs = new Map<string, Licence>();
 const SIG = /^([a-z0-9]{1,16}):([A-Za-z0-9_-]{86})$/;
+
+function openDocument(prefix: string, doc: string, keyClass: KeyClass, kind: string): unknown {
+	const parts = doc.split('.');
+	if (parts[0] !== prefix || parts.length < 3 || parts.length > 4 || !/^[A-Za-z0-9_-]+$/.test(parts[1]))
+		throw invalid(`That is not a ${kind} file.`);
+	const message = Buffer.from(`${prefix}.${parts[1]}`);
+	ring ??= licenceKeys();
+	const keys = ring;
+	const signed = parts.slice(2).some((p) => {
+		const m = SIG.exec(p);
+		const k = m && keys.get(m[1]);
+		return !!m && k?.class === keyClass && verify(null, message, k.key, Buffer.from(m[2], 'base64url'));
+	});
+	if (!signed) throw invalid(`The ${kind} signature is not valid.`);
+	try {
+		return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+	} catch {
+		throw invalid(`That is not a ${kind} file.`);
+	}
+}
 
 export function readLicence(raw: string): Licence {
 	const doc = raw.trim();
 	if (Buffer.byteLength(doc) > LICENCE_MAX_BYTES) throw invalid('That licence file is too large.');
 	const known = parsedDocs.get(doc);
 	if (known) return known;
-	const parts = doc.split('.');
-	if (parts[0] !== LICENCE_PREFIX || parts.length < 3 || parts.length > 4 || !/^[A-Za-z0-9_-]+$/.test(parts[1]))
-		throw invalid('That is not a licence file.');
-	const message = Buffer.from(`${LICENCE_PREFIX}.${parts[1]}`);
-	ring ??= licenceKeys();
-	const keys = ring;
-	const signed = parts.slice(2).some((p) => {
-		const m = SIG.exec(p);
-		const k = m && keys.get(m[1]);
-		return !!m && k?.class === 'licence' && verify(null, message, k.key, Buffer.from(m[2], 'base64url'));
-	});
-	if (!signed) throw invalid('The licence signature is not valid.');
-	let json: unknown;
-	try {
-		json = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-	} catch {
-		throw invalid('That is not a licence file.');
-	}
-	const parsed = licenceSchema.safeParse(json);
+	const parsed = licenceSchema.safeParse(openDocument(LICENCE_PREFIX, doc, 'licence', 'licence'));
 	if (!parsed.success) throw invalid(`The licence is not valid: ${parsed.error.issues[0]?.message ?? 'bad format'}.`);
 	if (parsedDocs.size >= MAX_CACHED) parsedDocs.clear();
 	parsedDocs.set(doc, parsed.data);
+	return parsed.data;
+}
+
+export function readLease(raw: string): Lease {
+	const doc = raw.trim();
+	if (Buffer.byteLength(doc) > LEASE_MAX_BYTES) throw invalid('That lease is too large.');
+	const parsed = leaseSchema.safeParse(openDocument(LEASE_PREFIX, doc, 'lease', 'lease'));
+	if (!parsed.success) throw invalid(`The lease is not valid: ${parsed.error.issues[0]?.message ?? 'bad format'}.`);
 	return parsed.data;
 }
 
@@ -132,14 +175,56 @@ const bodyOf = (doc: string) => doc.trim().split('.')[1];
 const RANK: Record<LicenceState, number> = { active: 0, grace: 1, restricted: 2 };
 type Window = Pick<Entitlement, 'state' | 'reasons' | 'graceUntil' | 'cause' | 'floor'>;
 
-function windowOf(l: Licence, now: number): Window {
+const worse = (a: Window, b: Window): Window => {
+	const [x, y] = RANK[b.state] > RANK[a.state] ? [b, a] : [a, b];
+	const graceUntil =
+		x.state === 'grace' && y.state === 'grace' && y.graceUntil && x.graceUntil && y.graceUntil < x.graceUntil
+			? y.graceUntil
+			: x.graceUntil;
+	return { ...x, reasons: [...new Set([...x.reasons, ...y.reasons])], graceUntil };
+};
+
+const LEASE_REASON = { active: 'lease', revoked: 'revoked', clone_suspected: 'clone', rebind_required: 'rebind' };
+
+function leaseWindow(l: Licence, lease: Lease | undefined, now: number): Window {
 	const restricted = (reason: string) => ({
 		state: 'restricted' as const,
 		reasons: [reason],
 		graceUntil: null,
 		cause: l
 	});
-	if (l.mode === 'online') return restricted('not_activated');
+	if (!lease) return restricted('not_activated');
+	const reason = LEASE_REASON[lease.status];
+	if (lease.status === 'revoked') return restricted(reason);
+	if (lease.status === 'active' && now <= Date.parse(lease.expires_at))
+		return { state: 'active', reasons: [], graceUntil: null, cause: l };
+	const graceUntil = lease.grace_until
+		? Date.parse(lease.grace_until)
+		: Date.parse(lease.expires_at) + l.grace_days * DAY;
+	return now <= graceUntil
+		? { state: 'grace', reasons: [reason], graceUntil: new Date(graceUntil), cause: l }
+		: restricted(reason);
+}
+
+const windowOf = (l: Licence, now: number, leases: Lease[]): Window =>
+	l.mode === 'online'
+		? worse(
+				termsWindow(l, now),
+				leaseWindow(
+					l,
+					leases.find((x) => x.licence_id === l.id && x.instance_id === l.instance_id),
+					now
+				)
+			)
+		: termsWindow(l, now);
+
+function termsWindow(l: Licence, now: number): Window {
+	const restricted = (reason: string) => ({
+		state: 'restricted' as const,
+		reasons: [reason],
+		graceUntil: null,
+		cause: l
+	});
 	if (l.updates_until && l.updates_until < RELEASED_ON) return restricted('updates');
 	if (now + CLOCK_TOLERANCE < Date.parse(l.starts_at)) return restricted('not_started');
 	const active = { state: 'active' as const, reasons: [], graceUntil: null, cause: l };
@@ -156,20 +241,29 @@ const current = (docs: Licence[], now: number) =>
 	docs.filter((l) => Date.parse(l.starts_at) - CLOCK_TOLERANCE <= now).sort((a, b) => b.version - a.version)[0] ??
 	docs.sort((a, b) => a.version - b.version)[0];
 
-function instanceWindow(docs: Licence[], now: number, clockFloor: number): { inst: Licence | null; base: Window } {
+function instanceWindow(
+	docs: Licence[],
+	leases: Lease[],
+	now: number,
+	clockFloor: number
+): { inst: Licence | null; base: Window } {
 	const inst = current(
 		docs.filter((l) => l.scope === 'instance'),
 		now
 	);
 	if (!inst)
 		return { inst: null, base: { state: 'restricted', reasons: ['no_licence'], graceUntil: null, cause: null } };
-	const floor = Math.max(clockFloor, ...docs.map((l) => Date.parse(l.issued_at)));
+	const floor = Math.max(
+		clockFloor,
+		...docs.map((l) => Date.parse(l.issued_at)),
+		...leases.map((l) => Date.parse(l.issued_at))
+	);
 	if (now < floor - CLOCK_TOLERANCE)
 		return {
 			inst,
 			base: { state: 'restricted', reasons: ['clock'], graceUntil: null, cause: inst, floor: new Date(floor) }
 		};
-	return { inst, base: windowOf(inst, now) };
+	return { inst, base: windowOf(inst, now, leases) };
 }
 
 const lapsedOf = (chain: Licence[], licence: Licence | null): string[] => {
@@ -183,6 +277,7 @@ export const SEAT_GRACE_DAYS = 14;
 type Judged = Omit<Entitlement, 'lapsedSuites'>;
 type Input = {
 	docs: Licence[];
+	leases?: Lease[];
 	instanceId: string;
 	tenantId: string;
 	rank: number | null;
@@ -210,7 +305,8 @@ function judge(input: Input): Judged {
 	const docs = input.docs.filter(
 		(l) => l.instance_id === instanceId && (l.scope === 'instance' || l.tenant_id === tenantId)
 	);
-	const { inst, base } = instanceWindow(docs, now, input.clockFloor ?? 0);
+	const leases = (input.leases ?? []).filter((l) => l.instance_id === instanceId);
+	const { inst, base } = instanceWindow(docs, leases, now, input.clockFloor ?? 0);
 	const host = inst?.host ?? false;
 	const none = (reason: string, licence: Licence | null = null): Judged => ({
 		state: 'restricted',
@@ -231,9 +327,7 @@ function judge(input: Input): Judged {
 		now
 	);
 	if (!own) return none('no_licence');
-	const w = windowOf(own, now);
-	const worst = RANK[w.state] >= RANK[base.state] ? w : base;
-	return { ...worst, reasons: [...new Set([...base.reasons, ...w.reasons])], licence: own, host };
+	return { ...worse(windowOf(own, now, leases), base), licence: own, host };
 }
 
 const TTL = 60_000;
@@ -254,6 +348,17 @@ async function liveDocs(tenantIds: string[]) {
 	return rows.flatMap((r) => {
 		try {
 			return [readLicence(r.document)];
+		} catch {
+			return [];
+		}
+	});
+}
+
+async function liveLeases() {
+	const rows = await authPool().db.select({ document: licenceLeases.document }).from(licenceLeases);
+	return rows.flatMap((r) => {
+		try {
+			return [readLease(r.document)];
 		} catch {
 			return [];
 		}
@@ -301,14 +406,14 @@ export async function checkSeatOverage(list: { id: string }[]): Promise<void> {
 }
 
 let verified: ReturnType<typeof instanceKey> | undefined;
-const verifiedKey = () =>
+export const verifiedKey = () =>
 	(verified ??= instanceKey().catch((err) => {
 		verified = undefined;
 		throw err;
 	}));
 
 export async function entitlements(tenantIds: string[]): Promise<Map<string, Entitlement>> {
-	const [key, docs] = await Promise.all([verifiedKey(), liveDocs(tenantIds)]);
+	const [key, docs, leases] = await Promise.all([verifiedKey(), liveDocs(tenantIds), liveLeases()]);
 	const shared = docs.filter((l) => l.scope === 'instance');
 	const byTenant = Map.groupBy(
 		docs.filter((l) => l.scope === 'tenant'),
@@ -325,6 +430,7 @@ export async function entitlements(tenantIds: string[]): Promise<Map<string, Ent
 			id,
 			evaluate({
 				docs: [...shared, ...(byTenant.get(id) ?? [])],
+				leases,
 				instanceId: key.instanceId,
 				tenantId: id,
 				rank: rows.get(id)?.rank ?? null,
@@ -450,9 +556,10 @@ export async function assertReleaseCovered(incoming: string | null): Promise<voi
 }
 
 export async function tenantSlot(): Promise<(tx: Tx) => Promise<void>> {
-	const [key, docs] = await Promise.all([verifiedKey(), liveDocs([])]);
+	const [key, docs, leases] = await Promise.all([verifiedKey(), liveDocs([]), liveLeases()]);
 	const { inst, base } = instanceWindow(
 		docs.filter((l) => l.instance_id === key.instanceId),
+		leases.filter((l) => l.instance_id === key.instanceId),
 		Date.now(),
 		await raiseClock()
 	);
@@ -554,7 +661,20 @@ const day = (iso: string | Date | null | undefined) => (iso ? new Date(iso).toIS
 
 const REASONS: Record<string, (e: Entitlement) => string> = {
 	no_licence: () => 'There is no licence for this organisation.',
-	not_activated: () => 'This online licence is not activated yet.',
+	not_activated: () => 'This online licence is not activated yet. Enter the activation code from your vendor.',
+	revoked: () => 'The vendor revoked this licence.',
+	lease: (e) =>
+		e.state === 'grace'
+			? `This server has not reached the licence portal recently. Changes stop on ${day(e.graceUntil)}.`
+			: 'This server has not reached the licence portal for too long. Check LICENCE_PORTAL_URL and the network.',
+	clone: (e) =>
+		e.state === 'grace'
+			? `Another server is using this licence. Changes stop on ${day(e.graceUntil)}.`
+			: 'Another server is using this licence. Contact your vendor.',
+	rebind: (e) =>
+		e.state === 'grace'
+			? `Confirm the new address of this server with your vendor. Changes stop on ${day(e.graceUntil)}.`
+			: 'Confirm the new address of this server with your vendor.',
 	updates: (e) =>
 		`This version of the app was released after the licence's updates period (${e.cause?.updates_until}).`,
 	not_started: (e) => `The licence starts on ${day(e.cause?.starts_at)}.`,
@@ -579,6 +699,7 @@ export const licenceSummary = (e: Entitlement) =>
 		customer: e.licence.customer,
 		plan: e.licence.plan,
 		kind: e.licence.kind,
+		mode: e.licence.mode,
 		scope: e.licence.scope,
 		expires: day(e.licence.expires_at) || null,
 		seats: e.licence.seats,
