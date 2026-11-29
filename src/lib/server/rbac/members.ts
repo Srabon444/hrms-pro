@@ -189,7 +189,7 @@ export async function inviteMember(
 			invitedByMembershipId: actor.access.membershipId
 		});
 	});
-	await sendMail(invitationMail(email, actor.tenant.name, invite));
+	await sendMail(invitationMail(email, actor.tenant, invite));
 }
 
 export async function revokeInvitation(actor: Actor, invitationId: string): Promise<void> {

@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { activeMemberships } from './approval-chain';
 import { requireActiveMember } from './audience';
 import { now } from './clock';
-import { authPool } from './db';
 import { pgCode, UNIQUE_VIOLATION } from './db/errors';
 import {
 	candidateStageHistory,
@@ -16,8 +15,7 @@ import {
 	openingSkills,
 	pipelineStages,
 	referralRewards,
-	skills,
-	tenants
+	skills
 } from './db/schema';
 import { AppError } from './errors';
 import { tenantToday } from './lifecycle';
@@ -29,6 +27,7 @@ import { can, userCtx, type Access, type requireMember } from './rbac/access';
 import { candidateSchema, openStage } from './recruitment';
 import { salaryCtx } from './salaries';
 import { systemCtx, withTenant, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 
@@ -340,8 +339,7 @@ export async function settleTenantRewards(tenantId: string) {
 	});
 }
 
-export async function runReferralRewards() {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function runReferralRewards(list: JobTenant[]) {
 	await list.reduce<Promise<void>>(
 		(prior, t) =>
 			prior.then(() =>

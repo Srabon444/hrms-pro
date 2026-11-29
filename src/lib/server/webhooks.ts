@@ -17,6 +17,7 @@ import { queue } from './queue';
 import { can, userCtx, type requireMember } from './rbac/access';
 import { checkUrl, safeFetch, type SafeResponse } from './safe-fetch';
 import { afterCommit, systemCtx, withTenant, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 export const WEBHOOK_MAX_ENDPOINTS = 10;
 export const WEBHOOK_MAX_ATTEMPTS = 8;
@@ -229,8 +230,7 @@ async function sweepFor(tenantId: string): Promise<void> {
 	await enqueue(stale.map((s) => ({ tenantId, deliveryId: s.id, attempt: s.attempts })));
 }
 
-export async function runWebhooks(): Promise<void> {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function runWebhooks(list: JobTenant[]): Promise<void> {
 	await list.reduce<Promise<void>>(
 		(prior, t) =>
 			prior.then(() =>

@@ -1105,6 +1105,7 @@ export async function payRun(m: Member, form: Record<string, string>) {
 						sendMail(
 							{
 								to: r.email,
+								tenantId: m.tenant.id,
 								subject: `Your ${name ? `${name} ` : ''}payslip for ${period}`,
 								text: [
 									`Hello ${r.name},`,

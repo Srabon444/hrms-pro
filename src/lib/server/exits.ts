@@ -5,7 +5,6 @@ import { discardFiles } from './file-store';
 import { dropOffboarding, moveOffboarding, startChecklists } from './checklists';
 import { accrue } from './leave';
 import { now } from './clock';
-import { authPool } from './db';
 import {
 	departments,
 	employeeHistory,
@@ -14,7 +13,6 @@ import {
 	membershipRoles,
 	memberships,
 	roles,
-	tenants,
 	tenantSettings
 } from './db/schema';
 import { lockEmployee, text } from './employees';
@@ -36,6 +34,7 @@ import { forgetKudos } from './kudos';
 import { forgetPrivateNotes } from './one-on-ones';
 import { forgetLeavers } from './surveys';
 import type { Mail } from './mail';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 type Employee = typeof employees.$inferSelect;
@@ -348,11 +347,7 @@ export async function runTenantLifecycle(tenant: { id: string; slug: string }) {
 	await sendAll(mails);
 }
 
-export async function runLifecycle() {
-	const list = await authPool()
-		.db.select({ id: tenants.id, slug: tenants.slug })
-		.from(tenants)
-		.where(eq(tenants.status, 'active'));
+export async function runLifecycle(list: JobTenant[]) {
 	for (const t of list)
 		await runTenantLifecycle(t).catch((err) =>
 			log.error({ tenantId: t.id, err: (err as Error).message }, 'lifecycle run failed')

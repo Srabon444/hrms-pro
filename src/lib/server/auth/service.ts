@@ -6,7 +6,7 @@ import { authPool } from '../db';
 import { invitations, memberships, passwordResets, tenants, users } from '../db/schema';
 import { AppError } from '../errors';
 import { assertSeats, assertWritable, lockSeats } from '../licence';
-import { sendMail } from '../mail';
+import { sendMail, SYSTEM_MAIL } from '../mail';
 import { hit } from '../ratelimit';
 import { redisReady, rkey } from '../redis';
 import {
@@ -69,6 +69,7 @@ async function startStepUp(user: User, trusted: boolean): Promise<LoginResult> {
 	);
 	await sendMail({
 		to: user.email,
+		tenantId: SYSTEM_MAIL,
 		subject: 'Your HRMS sign-in code',
 		text: `We noticed failed sign-in attempts on your account from several places.\n\nYour sign-in code is ${code}. It expires in 10 minutes.\n\nIf this was not you, change your password.`
 	});
@@ -201,6 +202,7 @@ export async function verifyChallenge(id: string | undefined, code: string, meta
 		return wrongCode(id, c, 'totp-fail', config().TOTP_FAILS_PER_15MIN, 15 * 60_000, lockKey, () =>
 			sendMail({
 				to: user.email,
+				tenantId: SYSTEM_MAIL,
 				subject: 'Two-factor sign-in locked',
 				text: 'Too many wrong two-factor codes were entered for your HRMS account. Two-factor sign-in is locked for 15 minutes. If this was not you, change your password.'
 			})
@@ -304,6 +306,7 @@ export async function requestPasswordReset(rawEmail: string, ip: string): Promis
 		.values({ tokenHash: sha256(token), userId: user.id, expiresAt: new Date(now().getTime() + RESET_TTL_MS) });
 	await sendMail({
 		to: user.email,
+		tenantId: SYSTEM_MAIL,
 		subject: 'Reset your HRMS password',
 		text: `Someone asked to reset the password for your HRMS account.\n\nSet a new password within 30 minutes:\n${config().APP_URL}/reset-password/${token}\n\nIf this was not you, ignore this email.`
 	});

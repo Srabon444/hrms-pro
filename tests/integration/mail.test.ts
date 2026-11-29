@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, expect, it } from 'vitest';
 import { processors } from '../../src/lib/server/jobs';
-import { sendMail } from '../../src/lib/server/mail';
+import { sendMail, SYSTEM_MAIL } from '../../src/lib/server/mail';
 import { closeQueues, startWorker } from '../../src/lib/server/queue';
 import { waitForMail } from '../mailpit';
 
@@ -14,7 +14,7 @@ afterAll(async () => {
 
 it('delivers queued mail through the worker to SMTP', async () => {
 	const to = `${randomUUID()}@test.local`;
-	await sendMail({ to, subject: 'Queued hello', text: 'Body line http://localhost/x' });
+	await sendMail({ to, tenantId: SYSTEM_MAIL, subject: 'Queued hello', text: 'Body line http://localhost/x' });
 	const got = await waitForMail(to);
 	expect(got.subject).toBe('Queued hello');
 	expect(got.text).toContain('Body line');

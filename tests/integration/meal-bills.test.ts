@@ -1,5 +1,6 @@
 import { and, asc, eq, gte, inArray, lte } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { jobTenants } from '../../src/lib/server/licence';
 import { addFiles, openFile } from '../../src/lib/server/attachments';
 import { closePools } from '../../src/lib/server/db';
 import { processors } from '../../src/lib/server/jobs';
@@ -271,7 +272,7 @@ describe('meal bills', () => {
 			await tx.update(mealBills).set({ pdfKey: null, issuedAt: new Date() }).where(eq(mealBills.id, ben));
 			await tx.update(mealBills).set({ issuedAt: hourAgo }).where(eq(mealBills.id, cat));
 		});
-		await sweepMealBills();
+		await sweepMealBills(await jobTenants());
 		const hour = Math.floor(Date.now() / 3_600_000);
 		expect(await queue('meal-bills').getJob(`meal-bill-${ana}-retry-${hour}`)).toBeTruthy();
 		expect(await queue('meal-bills').getJob(`meal-bill-${ben}-retry-${hour}`)).toBeFalsy();

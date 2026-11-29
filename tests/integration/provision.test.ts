@@ -130,6 +130,6 @@ describe('invitations', () => {
 			select extract(epoch from expires_at - created_at)::int as seconds from invitations where token_hash = ${sha256(invite.token)}`;
 		expect(invite.validDays).toBe(2);
 		expect(Math.abs(row.seconds - 2 * 86400)).toBeLessThan(60);
-		expect(invitationMail('x@test.local', 'A', invite).text).toContain('within 2 day(s)');
+		expect(invitationMail('x@test.local', { id: 'system', name: 'A' }, invite).text).toContain('within 2 day(s)');
 	});
 });

@@ -9,9 +9,12 @@ export type Mail = {
 	text: string;
 	attachments?: { filename: string; key: string; contentType: string }[];
 	inline?: { filename: string; contentType: string; content: Buffer }[];
-	tenantId?: string;
+	tenantId: string;
+	security?: boolean;
 	payslip?: { payslipId: string; membershipId: string };
 };
+
+export const SYSTEM_MAIL = 'system';
 
 let transport: Transporter | undefined;
 

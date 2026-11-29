@@ -293,6 +293,25 @@ export function entitlement(tenantId: string): Promise<Entitlement> {
 	return value;
 }
 
+export type JobTenant = { id: string; slug: string; restricted: boolean };
+
+const unverified = (err: unknown) => (err instanceof AppError ? null : Promise.reject(err));
+
+export async function jobTenants(): Promise<JobTenant[]> {
+	const list = await authPool()
+		.db.select({ id: tenants.id, slug: tenants.slug })
+		.from(tenants)
+		.where(eq(tenants.status, 'active'));
+	const states = await entitlements(list.map((t) => t.id)).catch(unverified);
+	return list.map((t) => ({ ...t, restricted: !states || states.get(t.id)!.state === 'restricted' }));
+}
+
+export const tenantRestricted = (tenantId: string): Promise<boolean> =>
+	entitlement(tenantId).then(
+		(e) => e.state === 'restricted',
+		(err) => (err instanceof AppError ? true : Promise.reject(err))
+	);
+
 export const LICENCE_BLOCKED = 'Your licence does not allow changes. Ask the owner to renew it.';
 
 export async function assertWritable(tenantId: string): Promise<void> {
@@ -312,7 +331,7 @@ const UNLICENSED: Granted = { features: null, modules: '*', suites: '*', lapsed:
 const UNVERIFIED: Granted = { features: [], modules: [], suites: [], lapsed: [] };
 
 async function granted(tenantId: string): Promise<Granted> {
-	const e = await entitlement(tenantId).catch((err) => (err instanceof AppError ? null : Promise.reject(err)));
+	const e = await entitlement(tenantId).catch(unverified);
 	if (!e) return UNVERIFIED;
 	if (!e.licence) return UNLICENSED;
 	return { ...e.licence, lapsed: e.lapsedSuites };

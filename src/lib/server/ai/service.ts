@@ -1,11 +1,10 @@
-import { eq, gte, lt, sql } from 'drizzle-orm';
+import { gte, lt, sql } from 'drizzle-orm';
 import { decrypt } from '../auth/crypto';
 import { now } from '../clock';
 import { config } from '../config';
 import { hasFeature } from '../licence';
 import { dateIn } from '../dates';
-import { authPool } from '../db';
-import { aiSettings, aiUsage, tenantSettings, tenants, type AiFeature, type AiProvider } from '../db/schema';
+import { aiSettings, aiUsage, tenantSettings, type AiFeature, type AiProvider } from '../db/schema';
 import { log } from '../log';
 import { hit } from '../ratelimit';
 import { can, userCtx, type requireMember } from '../rbac/access';
@@ -14,6 +13,7 @@ import { insideTenantTx, systemCtx, withTenant, type TenantCtx } from '../tenanc
 import { fakeLister, fakeTransport } from './fake';
 import { chainFor, httpLister, httpTransport, keyPrint, runChain, type Lister, type Transport } from './models';
 import { AiError, type AiRequest, type AiResult } from './providers';
+import type { JobTenant } from '../licence';
 
 type Member = ReturnType<typeof requireMember>;
 type UsageFeature = AiFeature | 'test' | 'index';
@@ -362,8 +362,7 @@ export async function testKey(
 
 export const AI_USAGE_KEEP_MONTHS = 13;
 
-export async function purgeAiUsage() {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function purgeAiUsage(list: JobTenant[]) {
 	await list.reduce<Promise<void>>((prior, t) => prior.then(() => purgeFor(t.id)), Promise.resolve());
 }
 

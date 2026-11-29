@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { computeDay, shiftDayOf, shiftWindow, zonedInstant, type DayResult } from './attendance-day';
 import { now } from './clock';
 import { addDays, dateIn } from './dates';
-import { authPool } from './db';
 import {
 	attendanceDays,
 	attendancePunches,
@@ -11,7 +10,6 @@ import {
 	employees,
 	holidays,
 	leaveRequestDays,
-	tenants,
 	tenantSettings
 } from './db/schema';
 import { AppError } from './errors';
@@ -26,6 +24,7 @@ import { systemCtx, withTenant, type Tx } from './tenancy';
 import type { Shift } from './shifts';
 import { dayRules } from './rest-days';
 import { clientIp, matchSite, punchRule, type Point } from './work-sites';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 type DayRow = typeof attendanceDays.$inferInsert;
@@ -558,8 +557,7 @@ export async function recomputeTenantAttendance(tenantId: string) {
 	});
 }
 
-export async function runAttendance() {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function runAttendance(list: JobTenant[]) {
 	for (const t of list)
 		await recomputeTenantAttendance(t.id).catch((err) =>
 			log.error({ tenantId: t.id, err: (err as Error).message }, 'attendance recompute failed')

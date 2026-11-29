@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { jobTenants } from '../../src/lib/server/licence';
 import { estimateTokens, generate, keyAad, purgeAiUsage } from '../../src/lib/server/ai/service';
 import { aiView, removeAiKey, saveAi, testAi } from '../../src/lib/server/ai/settings';
 import { decrypt, encrypt } from '../../src/lib/server/auth/crypto';
@@ -299,7 +300,7 @@ describe('AI calls', () => {
 		await sql()`insert into ai_usage (tenant_id, membership_id, feature, provider, ok, created_at)
 			values (${a.id}, ${staff[0].access.membershipId}, 'ask', 'gemini', true, now() - interval '14 months'),
 			       (${a.id}, ${staff[0].access.membershipId}, 'ask', 'gemini', true, now() - interval '12 months')`;
-		await purgeAiUsage();
+		await purgeAiUsage(await jobTenants());
 		const [{ n }] =
 			await sql()`select count(*)::int as n from ai_usage where tenant_id = ${a.id} and created_at < now() - interval '11 months'`;
 		expect(n).toBe(1);

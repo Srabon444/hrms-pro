@@ -6,7 +6,6 @@ import { insertFiles, prepareFiles } from './attachments';
 import { activeMembershipsOf } from './approval-chain';
 import { now } from './clock';
 import { addDays, zoneFormat } from './dates';
-import { authPool } from './db';
 import { pgCode, UNIQUE_VIOLATION } from './db/errors';
 import {
 	branches,
@@ -20,7 +19,6 @@ import {
 	forms,
 	MAX_ATTACHMENTS,
 	MAX_FORM_FIELDS,
-	tenants,
 	tenantSettings,
 	type FormAnswer,
 	type FormField
@@ -35,6 +33,7 @@ import { notify, sendAll } from './notifications';
 import { can, userCtx, type requireMember } from './rbac/access';
 import { inScope, resolveScope, scopeWhere } from './rbac/scope';
 import { systemCtx, withTenant, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 type Assignment = typeof formAssignments.$inferSelect;
@@ -675,11 +674,7 @@ export async function formReminders(tenantId: string, slug: string): Promise<Mai
 	});
 }
 
-export async function runFormReminders() {
-	const list = await authPool()
-		.db.select({ id: tenants.id, slug: tenants.slug })
-		.from(tenants)
-		.where(eq(tenants.status, 'active'));
+export async function runFormReminders(list: JobTenant[]) {
 	await list.reduce<Promise<void>>(
 		(prior, t) =>
 			prior.then(() =>

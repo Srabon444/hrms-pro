@@ -6,8 +6,7 @@ import type { ApprovalItem } from './approvals';
 import { approvers, deciderWhere, rightsOver, singleAdmin } from './approval-chain';
 import { recomputeAttendance } from './attendance';
 import { addDays } from './dates';
-import { authPool } from './db';
-import { departments, employees, openShiftClaims, rosterEntries, shifts, shiftSwaps, tenants } from './db/schema';
+import { departments, employees, openShiftClaims, rosterEntries, shifts, shiftSwaps } from './db/schema';
 import { lockEmployee } from './employees';
 import { AppError } from './errors';
 import { tenantToday } from './lifecycle';
@@ -20,6 +19,7 @@ import { userCtx, type Access, type requireMember } from './rbac/access';
 import { resolveScope } from './rbac/scope';
 import { activeShift, hhmm, isoDay, leaveDays, note, refuseClosed, refuseSwapping, tell, weekStart } from './schedule';
 import { systemCtx, withTenant, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 type Employee = typeof employees.$inferSelect;
@@ -710,8 +710,7 @@ export async function openShiftsIn(tx: Tx, access: Access, userId: string, from:
 	}));
 }
 
-export async function expireSwaps() {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function expireSwaps(list: JobTenant[]) {
 	await list.reduce<Promise<void>>((prior, t) => prior.then(() => expireFor(t.id)), Promise.resolve());
 }
 

@@ -31,6 +31,7 @@ import { putObject } from './storage';
 import { systemCtx, withTenant, type Tx } from './tenancy';
 import { tenantCurrency } from './settings';
 import { queue } from './queue';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 
@@ -415,6 +416,7 @@ export async function sendMealBill({ tenantId, billId }: BillJob) {
 		await sendMail(
 			{
 				to,
+				tenantId,
 				subject: `Meal bill for ${doc.period}`,
 				text: [
 					`Hello ${doc.employee},`,
@@ -433,8 +435,7 @@ export async function sendMealBill({ tenantId, billId }: BillJob) {
 	await withTenant(ctx, (tx) => tx.update(mealBills).set({ pdfKey: key }).where(eq(mealBills.id, billId)));
 }
 
-export async function sweepMealBills() {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function sweepMealBills(list: JobTenant[]) {
 	for (const t of list) {
 		const stuck = await withTenant(systemCtx(t.id), (tx) =>
 			tx

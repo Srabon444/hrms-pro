@@ -35,6 +35,8 @@ export const NOTIFICATION_CATEGORIES = {
 
 export type NotificationCategory = keyof typeof NOTIFICATION_CATEGORIES;
 
+const SECURITY_CATEGORIES = new Set<NotificationCategory>(['access', 'kiosk', 'people']);
+
 export type NewNotification = { category: NotificationCategory; title: string; body?: string; link?: string };
 
 export async function notify(
@@ -67,7 +69,8 @@ export async function notify(
 		sql`select email from tenant_users where membership_id in ${recipients} and membership_status = 'active'`
 	);
 	const link = n.link ? `\n\n${config().APP_URL}/t/${tenantSlug}/${n.link}` : '';
-	return rows.map((r) => ({ to: r.email, subject: n.title, text: `${n.body ?? n.title}${link}` }));
+	const security = SECURITY_CATEGORIES.has(n.category);
+	return rows.map((r) => ({ to: r.email, tenantId, security, subject: n.title, text: `${n.body ?? n.title}${link}` }));
 }
 
 export const sendAll = async (mails: Mail[]): Promise<void> => {

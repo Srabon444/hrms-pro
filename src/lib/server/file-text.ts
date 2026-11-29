@@ -19,6 +19,7 @@ import { log } from './log';
 import { queue } from './queue';
 import { getObject } from './storage';
 import { systemCtx, withTenant } from './tenancy';
+import type { JobTenant } from './licence';
 
 export type FileTextJob = { tenantId: string; policyId?: string; candidateId?: string; sha256?: string };
 
@@ -320,8 +321,7 @@ async function reconcileFor(tenantId: string): Promise<void> {
 	);
 }
 
-export async function reconcileFileTexts(): Promise<void> {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function reconcileFileTexts(list: JobTenant[]): Promise<void> {
 	await list.reduce<Promise<void>>(
 		(prior, t) =>
 			prior.then(() =>

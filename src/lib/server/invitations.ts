@@ -43,8 +43,14 @@ export async function createInvitation(tx: Tx, input: InvitationInput) {
 
 export const inviteLink = (token: string): string => `${config().APP_URL}/invite/${token}`;
 
-export const invitationMail = (to: string, tenantName: string, invite: { token: string; validDays: number }): Mail => ({
+export const invitationMail = (
+	to: string,
+	tenant: { id: string; name: string },
+	invite: { token: string; validDays: number }
+): Mail => ({
 	to,
-	subject: `You are invited to ${tenantName} on HRMS`,
-	text: `You have been invited to join ${tenantName}.\n\nAccept the invitation within ${invite.validDays} day(s):\n${inviteLink(invite.token)}\n\nIf you did not expect this, ignore this email.`
+	tenantId: tenant.id,
+	security: true,
+	subject: `You are invited to ${tenant.name} on HRMS`,
+	text: `You have been invited to join ${tenant.name}.\n\nAccept the invitation within ${invite.validDays} day(s):\n${inviteLink(invite.token)}\n\nIf you did not expect this, ignore this email.`
 });

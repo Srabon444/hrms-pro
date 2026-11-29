@@ -3,8 +3,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { moduleOn } from '../modules';
 import { auditEvent } from './audit';
-import { authPool } from './db';
-import { attritionScores, departments, employees, tenants } from './db/schema';
+import { attritionScores, departments, employees } from './db/schema';
 import { AppError } from './errors';
 import { claimDay, tenantToday } from './lifecycle';
 import { log } from './log';
@@ -12,6 +11,7 @@ import { moduleOverrides } from './modules';
 import { scopesOf, userCtx, type Access, type requireMember } from './rbac/access';
 import { rate } from './reports/people';
 import { systemCtx, withTenant, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 
@@ -135,8 +135,7 @@ export async function scoreTenant(tenantId: string) {
 	});
 }
 
-export async function runAttrition() {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function runAttrition(list: JobTenant[]) {
 	await list.reduce<Promise<void>>(
 		(prior, t) =>
 			prior.then(() =>

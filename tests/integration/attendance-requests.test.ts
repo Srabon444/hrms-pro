@@ -1,5 +1,6 @@
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { jobTenants } from '../../src/lib/server/licence';
 import { addManualPunch, recomputeTenantAttendance } from '../../src/lib/server/attendance';
 import {
 	attendanceApprovals,
@@ -388,7 +389,7 @@ describe('attendance requests', () => {
 				])
 				.returning({ id: leaveLedger.id })
 		);
-		await at('2026-03-20T10:00:00', runLeaveAccrual);
+		await at('2026-03-20T10:00:00', async () => runLeaveAccrual(await jobTenants()));
 		const owl = (await comp(ids.owl)).filter((x) => x[0] === 'expiry').map((x) => [x[1], x[3]]);
 		expect(owl).toHaveLength(2);
 		expect(owl).toEqual(

@@ -2,16 +2,7 @@ import { and, asc, desc, eq, inArray, ne, sql, sum } from 'drizzle-orm';
 import { z } from 'zod';
 import { expireCompOff } from './comp-off';
 import { csvRecords, ImportFailed, type ImportRowError } from './csv';
-import { authPool } from './db';
-import {
-	employees,
-	leaveLedger,
-	leaveRequestDays,
-	leaveRequests,
-	leaveTypes,
-	tenants,
-	tenantSettings
-} from './db/schema';
+import { employees, leaveLedger, leaveRequestDays, leaveRequests, leaveTypes, tenantSettings } from './db/schema';
 import { AppError } from './errors';
 import { lockEmployee } from './employees';
 import { fiscalYearOf, fiscalYearRange, monthlyCredits, proRataQuota } from './leave-days';
@@ -20,6 +11,7 @@ import { log } from './log';
 import { userCtx, type Access, type requireMember } from './rbac/access';
 import { inScope, resolveScope, type ScopeSet } from './rbac/scope';
 import { systemCtx, withTenant, type Tx } from './tenancy';
+import type { JobTenant } from './licence';
 
 type Member = ReturnType<typeof requireMember>;
 type LeaveType = typeof leaveTypes.$inferSelect;
@@ -130,8 +122,7 @@ export async function accrue(tx: Tx, tenantId: string, employeeIds?: string[]) {
 	);
 }
 
-export async function runLeaveAccrual() {
-	const list = await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'));
+export async function runLeaveAccrual(list: JobTenant[]) {
 	for (const t of list)
 		await withTenant(systemCtx(t.id), async (tx) => {
 			await accrue(tx, t.id);
