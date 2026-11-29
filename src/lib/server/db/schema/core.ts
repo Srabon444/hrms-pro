@@ -73,6 +73,18 @@ export const passwordResets = pgTable('password_resets', {
 	createdAt: createdAt()
 });
 
+export const instance = pgTable(
+	'instance',
+	{
+		id: smallint().primaryKey().default(1),
+		instanceId: text().notNull(),
+		publicKey: text().notNull(),
+		privateKey: text().notNull(),
+		createdAt: createdAt()
+	},
+	(t) => [check('instance_single_ck', sql`${t.id} = 1`)]
+);
+
 export const platformAudit = pgTable('platform_audit', {
 	id: uuid().primaryKey().defaultRandom(),
 	actorUserId: uuid(),

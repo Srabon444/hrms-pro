@@ -284,6 +284,8 @@ Vitest · Playwright · Docker.
   weekend, or on the time zone, currency, fiscal month and weekend days its creator picks. Payslips, letters and
   reports print names in Latin, Cyrillic, Greek, Vietnamese, Devanagari and Bengali script.
 - **Audit trail.** Database triggers record every change, with sensitive fields masked.
+- **Installation identity.** Each installation has its own key pair; the platform page and `licence-info` show the
+  instance ID and the request code that licences are issued against.
 - **Tested.** 1,000+ unit, integration and end-to-end tests run against real Postgres, Redis and MinIO; a shared leak
   helper checks that reads stay inside each viewer's scope and tenant.
 

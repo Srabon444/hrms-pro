@@ -48,7 +48,7 @@ variable.
 | -------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `DATABASE_URL`                               | `hrms_app` role, no BYPASSRLS. All tenant traffic.                                       |
 | `AUTH_DATABASE_URL`                          | `hrms_auth` role. Users, sessions, tenant lookup.                                        |
-| `OWNER_DATABASE_URL`                         | Table owner. Used only by `migrate`.                                                     |
+| `OWNER_DATABASE_URL`                         | Table owner, needs `BYPASSRLS` (or superuser). Used only by `migrate`.                   |
 | `HRMS_APP_DB_PASSWORD` `HRMS_AUTH_DB_PASSWORD` | `migrate` creates or updates the two roles with these.                                 |
 | `APP_ENC_KEYS`                               | `kid:base64(32 bytes)`, comma separated. The first key encrypts; all keys decrypt.       |
 | `METRICS_TOKEN`                              | Bearer token for `/metrics`.                                                             |
@@ -73,6 +73,21 @@ npm run cli -- create-tenant acme "Acme Ltd" owner@acme.com   # prints the owner
 
 The owner role cannot be edited or removed from the last owner. Every other built-in role is editable per tenant;
 `migrate` brings built-in roles in line with the code without undoing an admin's own changes.
+
+## Installation identity
+
+`migrate` gives every installation one Ed25519 key pair. The instance ID is the SHA-256 of its public key; the private
+key is stored encrypted with `APP_ENC_KEYS`, and only the auth role can read the row. Licences will be bound to this ID.
+
+```bash
+npm run cli -- licence-info   # instance ID, active organisations, seats in use and the request code for the vendor
+```
+
+The platform page shows the same under "This installation". If someone edits the ID or the public key in the database,
+or `APP_ENC_KEYS` no longer holds the key that encrypted it, the command fails and the page shows "The installation
+identity does not match its key." instead of the code; the rest of the platform page keeps working. Restoring a
+backup keeps the identity; a fresh database, or a backup taken before this release, gets a new one. Losing
+`APP_ENC_KEYS` loses the identity key, so back it up with the database.
 
 ## Company sign-in (SSO)
 
@@ -459,7 +474,8 @@ session cache and in-progress sign-ins: losing it drops unsent mail jobs and hal
 ## Rotating secrets
 
 - Encryption key: prepend a new `kid:key` to `APP_ENC_KEYS` and restart. Keep the old key in the list until nothing
-  encrypted with it remains.
+  encrypted with it remains; the installation identity key stays encrypted with the key that was active at the first
+  `migrate`.
 - Database passwords: change `HRMS_APP_DB_PASSWORD` / `HRMS_AUTH_DB_PASSWORD`, run `migrate`, restart app and worker.
 
 ## Tests

@@ -21,6 +21,29 @@
 		<Alert tone="info" message="Organisation {form.created} created. The owner invitation was emailed." />
 	{/if}
 
+	<section class="panel" aria-label="This installation">
+		<h2 class="section-title">This installation</h2>
+		{#if typeof data.instance === 'string'}
+			<div class="mt-2"><Alert message={data.instance} /></div>
+		{:else}
+			<p class="mt-1 text-sm text-slate-600">Send the request code to your vendor to get a licence for this server.</p>
+			<dl class="mt-3 space-y-2 text-sm">
+				<div>
+					<dt class="text-slate-600">Instance ID</dt>
+					<dd class="font-mono break-all">{data.instance.instanceId}</dd>
+				</div>
+				<div>
+					<dt class="text-slate-600">In use</dt>
+					<dd>{data.instance.tenants} active organisations · {data.instance.seats} seats</dd>
+				</div>
+				<div>
+					<dt class="text-slate-600">Request code</dt>
+					<dd class="font-mono text-xs break-all" data-testid="request-code">{data.instance.requestCode}</dd>
+				</div>
+			</dl>
+		{/if}
+	</section>
+
 	<section class="panel">
 		<h2 class="section-title mb-4">New organisation</h2>
 		<form method="POST" action="?/create" class="grid gap-4 sm:grid-cols-3">

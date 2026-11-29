@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { authPool } from '#lib/server/db/index.ts';
 import { memberships, tenants } from '#lib/server/db/schema/index.ts';
 import { actionError, field } from '#lib/server/http/forms.ts';
+import { AppError } from '#lib/server/errors.ts';
+import { instanceIdentity } from '#lib/server/instance.ts';
 import { CURRENCIES } from '#lib/money.ts';
 import { provisionTenant, setTenantAi, setTenantStatus } from '#lib/server/platform/tenants.ts';
 import { NEUTRAL_LOCALE, TIMEZONES } from '#lib/server/settings.ts';
@@ -29,7 +31,13 @@ export const load: PageServerLoad = async ({ locals }) => {
 		.leftJoin(memberships, eq(memberships.tenantId, tenants.id))
 		.groupBy(tenants.id)
 		.orderBy(tenants.name);
-	return { tenants: rows, timezones: TIMEZONES, currencies: Object.keys(CURRENCIES), locale: NEUTRAL_LOCALE };
+	return {
+		tenants: rows,
+		instance: await instanceIdentity().catch((err) => (err instanceof AppError ? err.message : Promise.reject(err))),
+		timezones: TIMEZONES,
+		currencies: Object.keys(CURRENCIES),
+		locale: NEUTRAL_LOCALE
+	};
 };
 
 export const actions: Actions = {
