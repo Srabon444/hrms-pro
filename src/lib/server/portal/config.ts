@@ -6,7 +6,17 @@ const schema = z.object({
 	PORTAL_DATABASE_URL: z.string().url(),
 	PORTAL_ENC_KEYS: z.string().min(10),
 	PORTAL_LICENCE_KEYS: z.string().optional(),
-	PORTAL_LEASE_KEYS: z.string().optional()
+	PORTAL_LEASE_KEYS: z.string().optional(),
+	PORTAL_REVOKED_KIDS: z
+		.string()
+		.default('')
+		.transform((v) =>
+			v
+				.split(',')
+				.map((k) => k.trim())
+				.filter(Boolean)
+		)
+		.pipe(z.array(z.string().regex(/^[a-z0-9]{1,16}$/)).max(16))
 });
 
 let cached: (z.infer<typeof schema> & { ring: KeyRing }) | undefined;

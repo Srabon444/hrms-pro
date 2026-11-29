@@ -729,6 +729,13 @@
       "when": 1795964619418,
       "tag": "0103_licence_leases",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1795968920510,
+      "tag": "0104_licence_heartbeat",
+      "breakpoints": true
     }
   ]
 }

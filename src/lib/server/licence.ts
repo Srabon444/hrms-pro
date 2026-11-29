@@ -6,7 +6,7 @@ import { SUITES, suiteAllows, suiteOfPath } from '../rbac/suites';
 import { RELEASED_ON } from '../version';
 import { authPool, ownerPool } from './db';
 import { pgCode } from './db/errors';
-import { licenceLeases, licences, platformAudit, tenants } from './db/schema';
+import { licenceLeases, licenceRevokedKids, licences, platformAudit, tenants } from './db/schema';
 import { AppError } from './errors';
 import { instanceKey } from './instance';
 import { licenceKeys, type KeyClass } from './licence-keys';
@@ -129,6 +129,22 @@ export const signLease = (payload: Lease, signers: Signer[]): string =>
 
 let ring: ReturnType<typeof licenceKeys> | undefined;
 const parsedDocs = new Map<string, Licence>();
+let revokedKids = new Set<string>();
+
+export async function syncRevokedKids() {
+	const rows = await authPool().db.select({ kid: licenceRevokedKids.kid }).from(licenceRevokedKids);
+	if (rows.length === revokedKids.size) return;
+	revokedKids = new Set(rows.map((r) => r.kid));
+	parsedDocs.clear();
+}
+
+export const signingKids = (doc: string) =>
+	doc
+		.trim()
+		.split('.')
+		.slice(2)
+		.map((p) => p.split(':')[0]);
+
 const SIG = /^([a-z0-9]{1,16}):([A-Za-z0-9_-]{86})$/;
 
 function openDocument(prefix: string, doc: string, keyClass: KeyClass, kind: string): unknown {
@@ -141,7 +157,12 @@ function openDocument(prefix: string, doc: string, keyClass: KeyClass, kind: str
 	const signed = parts.slice(2).some((p) => {
 		const m = SIG.exec(p);
 		const k = m && keys.get(m[1]);
-		return !!m && k?.class === keyClass && verify(null, message, k.key, Buffer.from(m[2], 'base64url'));
+		return (
+			!!m &&
+			!revokedKids.has(m[1]) &&
+			k?.class === keyClass &&
+			verify(null, message, k.key, Buffer.from(m[2], 'base64url'))
+		);
 	});
 	if (!signed) throw invalid(`The ${kind} signature is not valid.`);
 	try {
@@ -413,6 +434,7 @@ export const verifiedKey = () =>
 	}));
 
 export async function entitlements(tenantIds: string[]): Promise<Map<string, Entitlement>> {
+	await syncRevokedKids();
 	const [key, docs, leases] = await Promise.all([verifiedKey(), liveDocs(tenantIds), liveLeases()]);
 	const shared = docs.filter((l) => l.scope === 'instance');
 	const byTenant = Map.groupBy(
@@ -556,6 +578,7 @@ export async function assertReleaseCovered(incoming: string | null): Promise<voi
 }
 
 export async function tenantSlot(): Promise<(tx: Tx) => Promise<void>> {
+	await syncRevokedKids();
 	const [key, docs, leases] = await Promise.all([verifiedKey(), liveDocs([]), liveLeases()]);
 	const { inst, base } = instanceWindow(
 		docs.filter((l) => l.instance_id === key.instanceId),
@@ -580,6 +603,7 @@ export async function tenantSlot(): Promise<(tx: Tx) => Promise<void>> {
 }
 
 export async function installLicence(raw: string, actorUserId: string | null, opts: { scope?: Licence['scope'] } = {}) {
+	await syncRevokedKids();
 	const l = readLicence(raw);
 	const doc = raw.trim();
 	if (opts.scope && l.scope !== opts.scope)

@@ -12,6 +12,7 @@ import { runFormReminders } from './forms';
 import { runReferralRewards } from './job-board';
 import { extractFileText, reconcileFileTexts, type FileTextJob } from './file-text';
 import { checkSeatOverage, jobTenants, raiseClock, tenantRestricted, type JobTenant } from './licence';
+import { heartbeatLeases } from './licence-online';
 import { log } from './log';
 import { deliverMail, SYSTEM_MAIL, type Mail } from './mail';
 import { sendMealBill, sweepMealBills, type BillJob } from './meal-bills';
@@ -42,7 +43,8 @@ export const LIFECYCLE_STEPS = {
 	attrition: runAttrition,
 	chat: runChat,
 	licenceClock: raiseClock,
-	licenceSeats: checkSeatOverage
+	licenceSeats: checkSeatOverage,
+	licenceHeartbeat: heartbeatLeases
 } satisfies Record<string, (tenants: JobTenant[]) => Promise<unknown>>;
 
 type JobClass = 'always' | 'unrestricted';
@@ -67,7 +69,8 @@ export const STEP_CLASS: Record<Step, JobClass> = {
 	attrition: 'unrestricted',
 	chat: 'always',
 	licenceClock: 'always',
-	licenceSeats: 'always'
+	licenceSeats: 'always',
+	licenceHeartbeat: 'always'
 };
 
 export const tenantsFor = (step: Step, all: JobTenant[]): JobTenant[] =>

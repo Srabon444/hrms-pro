@@ -103,6 +103,16 @@
 							· activated {day(String(a.activatedAt))} by {a.appUrl} ({a.appVersion}), lease {a.seq}
 						</span>
 					{/if}
+					{#if a.lastSeenAt}
+						<span class="text-slate-600">
+							· last seen {day(String(a.lastSeenAt))}{a.lastSeats === null ? '' : `, ${a.lastSeats} seats`}
+						</span>
+					{/if}
+					{#if a.cloneUntil}
+						<span class="font-medium text-amber-800" data-testid="activation-clone">
+							· Clone suspected until {day(String(a.cloneUntil))}
+						</span>
+					{/if}
 				</li>
 			{/each}
 		</ul>

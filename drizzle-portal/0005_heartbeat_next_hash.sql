@@ -1,0 +1,1 @@
+ALTER TABLE "heartbeats" ADD COLUMN "next_hash" text NOT NULL;
