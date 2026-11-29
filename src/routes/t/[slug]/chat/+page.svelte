@@ -32,6 +32,17 @@
 
 <div class="mt-4 max-w-3xl space-y-2"><Alert message={form?.message} /></div>
 
+{#if data.canModerate || data.canExport}
+	<nav class="mt-3 flex max-w-3xl flex-wrap gap-3 text-sm" aria-label="Chat administration">
+		{#if data.canModerate}
+			<a href={`${base}/reports`} class="text-brand-700 hover:underline">
+				Reports{data.openReports ? ` (${data.openReports})` : ''}
+			</a>
+		{/if}
+		{#if data.canExport}<a href={`${base}/exports`} class="text-brand-700 hover:underline">Compliance export</a>{/if}
+	</nav>
+{/if}
+
 <nav class="mt-4 flex max-w-3xl flex-wrap gap-3 text-sm" aria-label="Chat filters">
 	{#each TABS as [id, label] (id)}
 		<a

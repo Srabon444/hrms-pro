@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, pgTable, text, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, date, index, pgTable, text, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { citext, tenantBase, tenantKey, tfk, trigramIndex, tstz } from './_helpers';
 import { memberships } from './core';
 
@@ -16,6 +16,9 @@ export const CHAT_KINDS = [
 ] as const;
 export const CHAT_SYNCED = ['department', 'project', 'branch', 'onboarding'] as const;
 export const CHAT_ROLES = ['member', 'admin'] as const;
+export const CHAT_EMOJI = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '✅'] as const;
+export const CHAT_REPORT_OUTCOMES = ['removed', 'dismissed'] as const;
+export const CHAT_EXPORT_STATUSES = ['pending', 'approved', 'rejected'] as const;
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(','));
 
@@ -70,23 +73,104 @@ export const chatMessages = pgTable(
 	{
 		...tenantBase(),
 		channelId: uuid().notNull(),
+		parentId: uuid(),
 		authorMembershipId: uuid(),
 		body: text().notNull(),
+		originalBody: text(),
 		mentions: uuid()
 			.array()
 			.notNull()
 			.default(sql`'{}'::uuid[]`),
 		editedAt: tstz(),
-		deletedAt: tstz()
+		deletedAt: tstz(),
+		deletedByUserId: uuid()
 	},
 	(t) => [
 		tenantKey('chat_messages', t),
 		tfk('chat_messages_channel_fk', t, t.channelId, chatChannels, 'cascade'),
 		tfk('chat_messages_author_fk', t, t.authorMembershipId, memberships, 'cascade'),
+		tfk('chat_messages_parent_fk', t, t.parentId, { tenantId: t.tenantId, id: t.id }, 'cascade'),
 		index('chat_messages_channel_idx').on(t.tenantId, t.channelId, t.createdAt.desc(), t.id.desc()),
-		index('chat_messages_author_idx').on(t.tenantId, t.authorMembershipId),
+		index('chat_messages_author_idx').on(t.tenantId, t.authorMembershipId, t.createdAt),
+		index('chat_messages_parent_idx')
+			.on(t.tenantId, t.parentId, t.createdAt)
+			.where(sql`${t.parentId} is not null`),
 		trigramIndex('chat_messages_search_idx', t, t.body),
 		check('chat_messages_body_ck', sql`length(${t.body}) between 1 and 4000`),
-		check('chat_messages_mentions_ck', sql`cardinality(${t.mentions}) <= 10`)
+		check('chat_messages_mentions_ck', sql`cardinality(${t.mentions}) <= 10`),
+		check('chat_messages_original_ck', sql`length(${t.originalBody}) between 1 and 4000`)
+	]
+);
+
+export const chatReactions = pgTable(
+	'chat_reactions',
+	{
+		...tenantBase(),
+		messageId: uuid().notNull(),
+		membershipId: uuid().notNull(),
+		emoji: text().notNull()
+	},
+	(t) => [
+		tenantKey('chat_reactions', t),
+		tfk('chat_reactions_message_fk', t, t.messageId, chatMessages, 'cascade'),
+		tfk('chat_reactions_membership_fk', t, t.membershipId, memberships, 'cascade'),
+		unique('chat_reactions_uq').on(t.tenantId, t.messageId, t.membershipId, t.emoji),
+		index('chat_reactions_membership_idx').on(t.tenantId, t.membershipId),
+		check('chat_reactions_emoji_ck', sql`${t.emoji} in (${list(CHAT_EMOJI)})`)
+	]
+);
+
+export const chatReports = pgTable(
+	'chat_reports',
+	{
+		...tenantBase(),
+		messageId: uuid().notNull(),
+		reporterMembershipId: uuid().notNull(),
+		resolvedAt: tstz(),
+		resolvedByUserId: uuid(),
+		outcome: text()
+	},
+	(t) => [
+		tenantKey('chat_reports', t),
+		tfk('chat_reports_message_fk', t, t.messageId, chatMessages, 'cascade'),
+		tfk('chat_reports_reporter_fk', t, t.reporterMembershipId, memberships, 'cascade'),
+		unique('chat_reports_uq').on(t.tenantId, t.messageId, t.reporterMembershipId),
+		index('chat_reports_open_idx')
+			.on(t.tenantId, t.createdAt)
+			.where(sql`${t.resolvedAt} is null`),
+		index('chat_reports_reporter_idx').on(t.tenantId, t.reporterMembershipId),
+		check(
+			'chat_reports_outcome_ck',
+			sql`(${t.resolvedAt} is null) = (${t.outcome} is null) and (${t.outcome} is null or ${t.outcome} in (${list(CHAT_REPORT_OUTCOMES)}))`
+		)
+	]
+);
+
+export const chatExports = pgTable(
+	'chat_exports',
+	{
+		...tenantBase(),
+		requestedByMembershipId: uuid().notNull(),
+		reason: text().notNull(),
+		people: uuid().array().notNull(),
+		fromDate: date().notNull(),
+		toDate: date().notNull(),
+		status: text().notNull().default('pending'),
+		decidedByUserId: uuid(),
+		decidedAt: tstz()
+	},
+	(t) => [
+		tenantKey('chat_exports', t),
+		tfk('chat_exports_requester_fk', t, t.requestedByMembershipId, memberships, 'cascade'),
+		index('chat_exports_created_idx').on(t.tenantId, t.createdAt),
+		index('chat_exports_requester_idx').on(t.tenantId, t.requestedByMembershipId),
+		check('chat_exports_status_ck', sql`${t.status} in (${list(CHAT_EXPORT_STATUSES)})`),
+		check('chat_exports_reason_ck', sql`length(${t.reason}) between 10 and 500`),
+		check('chat_exports_people_ck', sql`cardinality(${t.people}) between 1 and 50`),
+		check('chat_exports_range_ck', sql`${t.toDate} >= ${t.fromDate}`),
+		check(
+			'chat_exports_decided_ck',
+			sql`(${t.status} = 'pending') = (${t.decidedAt} is null) and (${t.decidedAt} is null) = (${t.decidedByUserId} is null)`
+		)
 	]
 );
