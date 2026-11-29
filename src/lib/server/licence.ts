@@ -58,6 +58,9 @@ export const licenceSchema = z
 		if (l.scope === 'tenant' && (l.max_tenants !== undefined || l.host !== undefined))
 			issue('tenant licences cannot set max_tenants or host');
 		if ((l.kind === 'perpetual') !== !!l.updates_until) issue('updates_until is required for, and only for, perpetual');
+		if (l.clock_reset_at && l.scope !== 'instance') issue('clock_reset_at is only for instance licences');
+		if (l.clock_reset_at && Date.parse(l.clock_reset_at) > Date.parse(l.issued_at))
+			issue('clock_reset_at cannot be later than issued_at');
 		if (l.expires_at === null && !(l.kind === 'perpetual' && l.mode === 'online'))
 			issue('only online perpetual licences may have no expiry');
 		if (l.expires_at && Date.parse(l.expires_at) <= Date.parse(l.starts_at))
@@ -76,6 +79,7 @@ export type Entitlement = {
 	graceUntil: Date | null;
 	host: boolean;
 	lapsedSuites: string[];
+	floor?: Date;
 };
 
 const invalid = (message: string) => new AppError('invalid_licence', message, 400);
@@ -126,7 +130,7 @@ export function readLicence(raw: string): Licence {
 
 const bodyOf = (doc: string) => doc.trim().split('.')[1];
 const RANK: Record<LicenceState, number> = { active: 0, grace: 1, restricted: 2 };
-type Window = Pick<Entitlement, 'state' | 'reasons' | 'graceUntil' | 'cause'>;
+type Window = Pick<Entitlement, 'state' | 'reasons' | 'graceUntil' | 'cause' | 'floor'>;
 
 function windowOf(l: Licence, now: number): Window {
 	const restricted = (reason: string) => ({
@@ -152,16 +156,19 @@ const current = (docs: Licence[], now: number) =>
 	docs.filter((l) => Date.parse(l.starts_at) - CLOCK_TOLERANCE <= now).sort((a, b) => b.version - a.version)[0] ??
 	docs.sort((a, b) => a.version - b.version)[0];
 
-function instanceWindow(docs: Licence[], now: number): { inst: Licence | null; base: Window } {
+function instanceWindow(docs: Licence[], now: number, clockFloor: number): { inst: Licence | null; base: Window } {
 	const inst = current(
 		docs.filter((l) => l.scope === 'instance'),
 		now
 	);
 	if (!inst)
 		return { inst: null, base: { state: 'restricted', reasons: ['no_licence'], graceUntil: null, cause: null } };
-	const floor = Math.max(...docs.map((l) => Date.parse(l.issued_at)));
+	const floor = Math.max(clockFloor, ...docs.map((l) => Date.parse(l.issued_at)));
 	if (now < floor - CLOCK_TOLERANCE)
-		return { inst, base: { state: 'restricted', reasons: ['clock'], graceUntil: null, cause: inst } };
+		return {
+			inst,
+			base: { state: 'restricted', reasons: ['clock'], graceUntil: null, cause: inst, floor: new Date(floor) }
+		};
 	return { inst, base: windowOf(inst, now) };
 }
 
@@ -171,32 +178,41 @@ const lapsedOf = (chain: Licence[], licence: Licence | null): string[] => {
 	return [...had].filter((s) => !licence.suites.includes(s));
 };
 
-export function evaluate(input: {
+export const SEAT_GRACE_DAYS = 14;
+
+type Judged = Omit<Entitlement, 'lapsedSuites'>;
+type Input = {
 	docs: Licence[];
 	instanceId: string;
 	tenantId: string;
 	rank: number | null;
 	now: number;
-}): Entitlement {
-	const e = judge(input);
+	clockFloor?: number;
+	seatsOverSince?: Date | null;
+};
+
+function overSeats(e: Judged, since: Date | null | undefined, now: number): Judged {
+	if (!since || e.state === 'restricted') return e;
+	const until = since.getTime() + SEAT_GRACE_DAYS * DAY;
+	const reasons = [...e.reasons, 'seats'];
+	if (e.state === 'grace' || now >= until) return { ...e, reasons };
+	return { ...e, state: 'grace', reasons, graceUntil: new Date(until) };
+}
+
+export function evaluate(input: Input): Entitlement {
+	const e = overSeats(judge(input), input.seatsOverSince, input.now);
 	const docs = input.docs.filter((l) => l.instance_id === input.instanceId && l.id === e.licence?.id);
 	return { ...e, lapsedSuites: lapsedOf(docs, e.licence) };
 }
 
-function judge(input: {
-	docs: Licence[];
-	instanceId: string;
-	tenantId: string;
-	rank: number | null;
-	now: number;
-}): Omit<Entitlement, 'lapsedSuites'> {
+function judge(input: Input): Judged {
 	const { instanceId, tenantId, now } = input;
 	const docs = input.docs.filter(
 		(l) => l.instance_id === instanceId && (l.scope === 'instance' || l.tenant_id === tenantId)
 	);
-	const { inst, base } = instanceWindow(docs, now);
+	const { inst, base } = instanceWindow(docs, now, input.clockFloor ?? 0);
 	const host = inst?.host ?? false;
-	const none = (reason: string, licence: Licence | null = null): Omit<Entitlement, 'lapsedSuites'> => ({
+	const none = (reason: string, licence: Licence | null = null): Judged => ({
 		state: 'restricted',
 		reasons: [reason],
 		licence,
@@ -244,12 +260,44 @@ async function liveDocs(tenantIds: string[]) {
 	});
 }
 
-async function ranks(tenantIds: string[]): Promise<Map<string, number>> {
-	const rows = await authPool().sql<{ id: string; rank: number }[]>`
-		select id, rank::int from (
-			select id, row_number() over (order by created_at, id) as rank from tenants where status = 'active'
-		) r where id = any(${tenantIds}::uuid[])`;
-	return new Map(rows.map((r) => [r.id, r.rank]));
+async function tenantRows(tenantIds: string[], host: boolean) {
+	type Row = { id: string; rank: number | null; over: string | null };
+	const rows = host
+		? await authPool().sql<Row[]>`
+			select id, null::int as rank, seats_over_since as over from tenants where id = any(${tenantIds}::uuid[])`
+		: await authPool().sql<Row[]>`
+			select id, rank::int, seats_over_since as over from (
+				select id, seats_over_since, row_number() over (order by created_at, id) as rank from tenants where status = 'active'
+			) r where id = any(${tenantIds}::uuid[])`;
+	return new Map(rows.map((r) => [r.id, { rank: r.rank, over: r.over ? new Date(r.over) : null }]));
+}
+
+export const raiseClock = async (): Promise<number> => {
+	const [{ mark }] = await authPool().sql<{ mark: string | null }[]>`select raise_time_high_water() as mark`;
+	return mark ? Date.parse(mark) : 0;
+};
+
+export async function checkSeatOverage(list: { id: string }[]): Promise<void> {
+	const ids = list.map((t) => t.id);
+	if (!ids.length) return;
+	const states = await entitlements(ids);
+	const host = [...states.values()].some((e) => e.host);
+	const used = host
+		? new Map(
+				(await authPool().sql<{ tenant_id: string; seats: number }[]>`select * from licence_seats_by_tenant()`).map(
+					(r) => [r.tenant_id, r.seats]
+				)
+			)
+		: null;
+	const total = used ? 0 : (await authPool().sql<{ seats: number }[]>`select seats from licence_usage(null)`)[0].seats;
+	const over = ids.filter((id) => {
+		const limit = states.get(id)?.licence?.seats;
+		return limit !== undefined && (used?.get(id) ?? total) > limit;
+	});
+	await authPool().sql`
+		update tenants set seats_over_since = case when id = any(${over}::uuid[]) then coalesce(seats_over_since, now()) end
+		where id = any(${ids}::uuid[]) and (seats_over_since is null) = (id = any(${over}::uuid[]))`;
+	bustLicences();
 }
 
 let verified: ReturnType<typeof instanceKey> | undefined;
@@ -267,7 +315,10 @@ export async function entitlements(tenantIds: string[]): Promise<Map<string, Ent
 		(l) => l.tenant_id!
 	);
 	const host = shared.some((l) => l.instance_id === key.instanceId && l.host);
-	const rank = tenantIds.length && !host ? await ranks(tenantIds) : new Map<string, number>();
+	const clockFloor = await raiseClock();
+	const rows = tenantIds.length
+		? await tenantRows(tenantIds, host)
+		: new Map<string, { rank: number | null; over: Date | null }>();
 	const now = Date.now();
 	return new Map(
 		tenantIds.map((id) => [
@@ -276,8 +327,10 @@ export async function entitlements(tenantIds: string[]): Promise<Map<string, Ent
 				docs: [...shared, ...(byTenant.get(id) ?? [])],
 				instanceId: key.instanceId,
 				tenantId: id,
-				rank: rank.get(id) ?? null,
-				now
+				rank: rows.get(id)?.rank ?? null,
+				now,
+				clockFloor,
+				seatsOverSince: rows.get(id)?.over
 			})
 		])
 	);
@@ -400,7 +453,8 @@ export async function tenantSlot(): Promise<(tx: Tx) => Promise<void>> {
 	const [key, docs] = await Promise.all([verifiedKey(), liveDocs([])]);
 	const { inst, base } = instanceWindow(
 		docs.filter((l) => l.instance_id === key.instanceId),
-		Date.now()
+		Date.now(),
+		await raiseClock()
 	);
 	if (!inst || base.state === 'restricted')
 		throw new AppError(
@@ -468,6 +522,9 @@ export async function installLicence(raw: string, actorUserId: string | null, op
 			})
 		);
 		if (Date.parse(l.issued_at) < newest) throw invalid('A licence issued later is already installed.');
+		if (l.clock_reset_at && same.length)
+			await tx.execute(sql`select reset_time_high_water(${l.clock_reset_at}::timestamptz)`);
+		await tx.execute(sql`select raise_time_high_water()`);
 		const replaced = live.filter((r) => r.licenceId !== l.id).map((r) => r.id);
 		if (replaced.length) await tx.update(licences).set({ removedAt: new Date() }).where(inArray(licences.id, replaced));
 		await tx.insert(licences).values({
@@ -486,6 +543,10 @@ export async function installLicence(raw: string, actorUserId: string | null, op
 		return 'installed' as const;
 	});
 	bustLicences();
+	if (result === 'installed')
+		await checkSeatOverage(
+			await authPool().db.select({ id: tenants.id }).from(tenants).where(eq(tenants.status, 'active'))
+		);
 	return { licence: l, result };
 }
 
@@ -501,12 +562,15 @@ const REASONS: Record<string, (e: Entitlement) => string> = {
 		e.state === 'grace'
 			? `The licence expired on ${day(e.cause?.expires_at)}. Changes stop on ${day(e.graceUntil)}.`
 			: `The licence expired on ${day(e.cause?.expires_at)}.`,
-	clock: () => 'The server clock is earlier than the licence allows. Fix the server time (NTP).',
+	clock: (e) =>
+		`The server clock (${new Date().toISOString()}) is earlier than the licence allows (${e.floor?.toISOString()}). Fix the server time (NTP).`,
+	seats: (e) =>
+		`More people are active than the licence covers (${e.licence?.seats}). Adding people is refused; exit people or renew with more seats.`,
 	tenant_cap: () => 'This organisation is beyond the number of organisations the licence allows.'
 };
 
 export const licenceNotice = (e: Entitlement): string | null =>
-	e.state === 'active' ? null : e.reasons.map((r) => REASONS[r]?.(e) ?? r).join(' ');
+	e.state === 'active' && !e.reasons.length ? null : e.reasons.map((r) => REASONS[r]?.(e) ?? r).join(' ');
 
 export const licenceSummary = (e: Entitlement) =>
 	e.licence && {

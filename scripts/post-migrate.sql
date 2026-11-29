@@ -374,6 +374,53 @@ $$;
 revoke all on function public.licence_usage(uuid) from public;
 grant execute on function public.licence_usage(uuid) to hrms_auth, hrms_app;
 
+create or replace function public.licence_seats_by_tenant() returns table (tenant_id uuid, seats int)
+language sql stable security definer
+set search_path = pg_catalog, public, pg_temp
+as $$
+	select t.id,
+		(select count(*)::int from public.employees e where e.tenant_id = t.id and e.status <> 'exited')
+		+ (select count(*)::int from public.memberships m
+			where m.tenant_id = t.id and m.status = 'active' and m.employee_id is null)
+	from public.tenants t where t.status = 'active'
+$$;
+revoke all on function public.licence_seats_by_tenant() from public;
+grant execute on function public.licence_seats_by_tenant() to hrms_auth;
+
+create or replace function public.raise_time_high_water() returns timestamptz
+language plpgsql security definer
+set search_path = pg_catalog, public, pg_temp
+as $$
+declare
+	mark timestamptz;
+	since timestamptz;
+	t timestamptz;
+begin
+	select i.time_high_water, i.raised_at into mark, since from public.instance i;
+	t := clock_timestamp();
+	if since is not null and t >= since and t < since + interval '50 minutes' then
+		return mark;
+	end if;
+	select i.time_high_water, i.raised_at into mark, since from public.instance i for update;
+	t := clock_timestamp();
+	if since is null or t >= since + interval '50 minutes' or t < since then
+		mark := greatest(mark, least(t, coalesce(mark, t) + interval '2 hours'));
+		update public.instance set time_high_water = mark, raised_at = t;
+	end if;
+	return mark;
+end $$;
+revoke all on function public.raise_time_high_water() from public;
+grant execute on function public.raise_time_high_water() to hrms_auth;
+
+create or replace function public.reset_time_high_water(p_at timestamptz) returns void
+language sql security definer
+set search_path = pg_catalog, public, pg_temp
+as $$
+	update public.instance set time_high_water = p_at, raised_at = now()
+$$;
+revoke all on function public.reset_time_high_water(timestamptz) from public;
+grant execute on function public.reset_time_high_water(timestamptz) to hrms_auth;
+
 create or replace function public.revoke_user_calendar_feeds(p_user_id uuid) returns integer
 language plpgsql security definer
 set search_path = pg_catalog, public, pg_temp

@@ -11,7 +11,7 @@ import { runEventReminders } from './events';
 import { runFormReminders } from './forms';
 import { runReferralRewards } from './job-board';
 import { extractFileText, reconcileFileTexts, type FileTextJob } from './file-text';
-import { jobTenants, tenantRestricted, type JobTenant } from './licence';
+import { checkSeatOverage, jobTenants, raiseClock, tenantRestricted, type JobTenant } from './licence';
 import { log } from './log';
 import { deliverMail, SYSTEM_MAIL, type Mail } from './mail';
 import { sendMealBill, sweepMealBills, type BillJob } from './meal-bills';
@@ -40,7 +40,9 @@ export const LIFECYCLE_STEPS = {
 	learning: runLearning,
 	formReminders: runFormReminders,
 	attrition: runAttrition,
-	chat: runChat
+	chat: runChat,
+	licenceClock: raiseClock,
+	licenceSeats: checkSeatOverage
 } satisfies Record<string, (tenants: JobTenant[]) => Promise<unknown>>;
 
 type JobClass = 'always' | 'unrestricted';
@@ -63,7 +65,9 @@ export const STEP_CLASS: Record<Step, JobClass> = {
 	learning: 'unrestricted',
 	formReminders: 'unrestricted',
 	attrition: 'unrestricted',
-	chat: 'always'
+	chat: 'always',
+	licenceClock: 'always',
+	licenceSeats: 'always'
 };
 
 export const tenantsFor = (step: Step, all: JobTenant[]): JobTenant[] =>

@@ -11,6 +11,7 @@ export const tenants = pgTable(
 		name: text().notNull(),
 		status: text().notNull().default('active'),
 		aiPlatform: boolean().notNull().default(true),
+		seatsOverSince: timestamp({ withTimezone: true, mode: 'date' }),
 		createdAt: ts(),
 		updatedAt: ts().$onUpdate(() => new Date())
 	},
