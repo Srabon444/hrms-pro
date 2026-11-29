@@ -172,6 +172,13 @@ The licence portal is for vendor staff, not customers. It runs from the same ima
 - Configuration: `APP_ROLE=portal`, `PORTAL_DATABASE_URL` (a database of its own; the portal needs no Redis, S3 or
   mail), `PORTAL_ENC_KEYS` (same `kid:base64(32 bytes)` format as `APP_ENC_KEYS`, a separate key), `ORIGIN` and
   `PORT`. Run `npx tsx src/cli.ts portal-migrate` before the first start and after each upgrade.
+- Signing keys: `PORTAL_LICENCE_KEYS=p1:/run/secrets/licence-p1.pem` names one or two licence private keys as
+  `kid:path`, mounted as files and never baked into the image. Each kid must be a licence key the release trusts and
+  each file must match it, or the portal refuses to sign. The host must run NTP: the portal refuses to sign when its
+  clock is more than a minute away from the database clock, because `issued_at` feeds every install's clock floor.
+- Key rotation: ship a release that trusts the new kid, then list both keys (`p1:...,p2:...`). Every licence is
+  signed with both, so old and new installs accept it. Drop the old key once every install runs that release.
+  Restart the portal after changing the key files.
 - First admin: `PORTAL_URL=https://portal.example.com npx tsx src/cli.ts portal-staff-add --email you@vendor.com
   --name "Your Name" --roles admin` prints a setup link. It works once, for 24 hours.
 - Setup: the link asks for a password (at least 10 characters) and a code from an authenticator app, then shows ten
@@ -180,14 +187,31 @@ The licence portal is for vendor staff, not customers. It runs from the same ima
   codes lock the account for 15 minutes; a locked account still answers "Wrong email or password." unless the
   password is right. One address gets 20 sign-in steps a minute across all accounts. Sessions last 12 hours.
 - Roles: `issuer` issues trials, subscriptions and sandboxes; `approver` is the second person for perpetual, offline
-  and large licences; `admin` manages staff and reads the audit log. Licence issuing arrives in the next release.
+  and large licences; `admin` manages staff and reads the audit log.
+- Customers and licences (issuers): add the customer, then "Issue a licence" with the install's request code
+  (Settings → Licence or `licence-info`; the portal checks the instance id against its key and shows the install's
+  seats, organisations and release). Online trials, subscriptions and sandboxes of up to 500 seats are signed at
+  once. Offline, perpetual, more than 500 seats and a clock reset wait for an approver other than the requester,
+  who approves and signs, or rejects. A perpetual licence whose updates period ends before the install's release is
+  refused, and a sandbox needs a signed subscription or perpetual licence and gets at most its current seats. An
+  install holds one live licence: renew or change it, or revoke it before issuing another. A licence that would
+  already be expired is refused.
+- Renew or change: on the licence page, "Issue new version" keeps the licence id and install and bumps the version.
+  A request code there must come from the same install. One version can wait for approval at a time. "Reset the
+  install's clock floor" sets `clock_reset_at` to the signing time (instance licences only).
+- Downloads: signed versions download as `licence-<id>-v<n>.hrmsl`; send the file to the customer, who installs it
+  under Settings → Licence or with `licence-install`. Each signature (with the document hash and kids) and download
+  is audited. One person signs at most 30 licences an hour.
+- Revoke: stops new versions, approvals and downloads, and rejects a waiting version. An offline install keeps its
+  file until it expires; online revocation arrives with activation. Signed versions and revoked licences cannot be
+  changed or deleted in the database.
 - Staff (admins): add staff with roles and send them the setup link yourself; "Reset access" clears the password,
   authenticator and sessions and gives a new setup link; "Disable" ends their sessions and voids an unused setup
   link. You cannot disable yourself, and one active admin always stays. An admin can reset anyone, so the second
   person for licences is only as independent as the admins: keep admins few and read the audit log.
-- Audit: every staff change, setup, sign-in and lockout writes an append-only audit row. Each row holds the hash of
-  the one before and an HMAC made with `PORTAL_ENC_KEYS`, which never sits in the database, so an edit made
-  directly in the database breaks the chain even when the hashes are recomputed. "Check the audit chain" on the
+- Audit: every staff change, setup, sign-in, lockout and licence step writes an append-only audit row. Each row holds
+  the hash of the one before and an HMAC made with `PORTAL_ENC_KEYS`, which never sits in the database, so an edit
+  made directly in the database breaks the chain even when the hashes are recomputed. "Check the audit chain" on the
   audit page and `npx tsx src/cli.ts portal-audit-verify` (exit code 1 when broken) check it. Updates, deletes and
   truncates are refused. Keep retired keys in `PORTAL_ENC_KEYS`, or old rows no longer verify.
 

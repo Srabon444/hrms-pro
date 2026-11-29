@@ -1,6 +1,8 @@
 import { expect, test, type APIRequestContext, type Browser } from '@playwright/test';
 import { signTest, testLicence } from '../licence';
+import { E2E_PORTAL_URL } from './env';
 import { fixture, signIn } from './fixtures';
+import { finishSetup, newStaff } from './portal-helpers';
 
 const DAY = 86_400_000;
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -24,8 +26,66 @@ async function asOwner(browser: Browser, request: APIRequestContext) {
 		await box.getByRole('button', { name: 'Install licence' }).click();
 		await expect(page.getByRole('status').filter({ hasText: `Licence for ${customer}` })).toBeVisible();
 	};
-	return { root, page, install };
+	return { root, page, install, code };
 }
+
+test('staff issue an offline licence in the portal, a second person signs it, and the owner installs it', async ({
+	browser,
+	request
+}) => {
+	const { page: owner, root, code } = await asOwner(browser, request);
+	const phone = { viewport: { width: 390, height: 844 } };
+	const issuer = await (await browser.newContext(phone)).newPage();
+	await finishSetup(issuer, (await newStaff(['issuer'])).token);
+	const customer = `Portal Co ${Date.now()}`;
+	await issuer.goto(`${E2E_PORTAL_URL}/portal/customers`);
+	await issuer.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	const add = issuer.getByRole('region', { name: 'Add customer' });
+	await add.getByLabel('Name').fill(customer);
+	await add.getByRole('button', { name: 'Add customer' }).click();
+	await issuer
+		.getByTestId('customer-row')
+		.filter({ hasText: customer })
+		.getByRole('link', { name: 'Issue a licence' })
+		.click();
+	await issuer.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	const terms = issuer.getByRole('form', { name: 'Licence terms' });
+	await expect(terms.getByLabel('Customer')).toHaveValue(/.+/);
+	await terms.getByLabel('Request code').fill(code);
+	await terms.getByLabel('Seats').fill('1000000');
+	await terms.getByLabel('Organisations at most').fill('100000');
+	for (const f of ['api', 'sso', 'scim', 'webhooks', 'ai_platform']) await terms.getByLabel(f, { exact: true }).check();
+	await terms.getByRole('button', { name: 'Issue licence' }).click();
+	await expect(issuer.getByTestId('version-row')).toContainText('Waiting for approval');
+	await expect(issuer.getByRole('button', { name: 'Approve and sign' })).toHaveCount(0);
+	expect(await issuer.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+	const approver = await (await browser.newContext(phone)).newPage();
+	await finishSetup(approver, (await newStaff(['approver'])).token);
+	await approver.goto(`${E2E_PORTAL_URL}/portal/licences`);
+	await approver
+		.getByRole('region', { name: 'Waiting for your approval' })
+		.getByRole('link', { name: customer })
+		.click();
+	await approver.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	await approver.getByRole('button', { name: 'Approve and sign' }).click();
+	await expect(approver.getByRole('status').filter({ hasText: 'Approved and signed.' })).toBeVisible();
+	const [download] = await Promise.all([
+		approver.waitForEvent('download'),
+		approver.getByRole('link', { name: 'Download version 1' }).click()
+	]);
+	const file = await download.path();
+
+	await owner.goto(`${root}/settings/licence`);
+	await owner.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	const box = owner.getByRole('region', { name: 'Install a licence' });
+	await box.getByLabel('Licence file').setInputFiles(file);
+	await box.getByRole('button', { name: 'Install licence' }).click();
+	await expect(
+		owner.getByRole('status').filter({ hasText: `Licence for ${customer} (version 1) installed.` })
+	).toBeVisible();
+	await expect(owner.getByTestId('licence-state')).toHaveText('Active');
+});
 
 test('a lapsed licence keeps the organisation readable but refuses changes until the owner renews', async ({
 	browser,

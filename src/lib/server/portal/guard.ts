@@ -8,7 +8,12 @@ export const PORTAL_ROUTES = {
 	'/portal/logout': 'open',
 	'/portal/healthz': 'open',
 	'/portal/staff': 'admin',
-	'/portal/audit': 'admin'
+	'/portal/audit': 'admin',
+	'/portal/customers': 'staff',
+	'/portal/licences': 'staff',
+	'/portal/licences/new': 'staff',
+	'/portal/licences/[id]': 'staff',
+	'/portal/licences/[id]/v/[version]': 'staff'
 } as const satisfies Record<string, 'open' | 'staff' | 'admin'>;
 
 export type PortalAccess = 'missing' | 'sign_in' | 'forbidden' | 'ok';

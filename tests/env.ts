@@ -1,4 +1,14 @@
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import postgres from 'postgres';
+import { TEST_SIGNERS } from './licence-test-preload.mjs';
+
+function testSigningKey(): string {
+	const file = join(tmpdir(), 'hrms-portal-test-t1.pem');
+	writeFileSync(file, TEST_SIGNERS.licence.key.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+	return `${TEST_SIGNERS.licence.kid}:${file}`;
+}
 
 function swapDb(url: string | undefined, db: string): string {
 	if (!url) throw new Error('database url missing from .env');
@@ -20,6 +30,7 @@ export function testEnv(db: string, extra: Record<string, string> = {}): Record<
 		OWNER_DATABASE_URL: swapDb(e.OWNER_DATABASE_URL, db),
 		PORTAL_DATABASE_URL: swapDb(e.OWNER_DATABASE_URL, `${db}_portal`),
 		PORTAL_ENC_KEYS: `ptest:${Buffer.alloc(32, 7).toString('base64')}`,
+		PORTAL_LICENCE_KEYS: testSigningKey(),
 		REDIS_PREFIX: db,
 		S3_BUCKET: db.replace(/_/g, '-'),
 		TEST_MODE: '1',

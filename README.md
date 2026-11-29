@@ -293,8 +293,8 @@ Vitest · Playwright · Docker.
   the updates period of a perpetual licence are enforced. See RUNBOOK "Licence".
 - **Licence portal.** A separate deployment (`APP_ROLE=portal`) with its own database for vendor staff: password and
   required two-factor sign-in, recovery codes, lockout, roles (issuer, approver, admin) and an audit log chained
-  with a keyed hash.
-  See RUNBOOK "Licence portal".
+  with a keyed hash. Issuers add customers and issue, renew and revoke licences from an install's request code;
+  offline, perpetual and large licences need a second person to sign. See RUNBOOK "Licence portal".
 - **Tested.** 1,000+ unit, integration and end-to-end tests run against real Postgres, Redis and MinIO; a shared leak
   helper checks that reads stay inside each viewer's scope and tenant.
 
