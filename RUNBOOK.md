@@ -352,6 +352,19 @@ wrote in the period in any conversation, with the channel, reply parent, edit an
 the first text, at most 50,000 rows. Requests and decisions are audited rows in `chat_exports`, and each download
 writes `chat.export` with the row count. Messages whose author was cleared by the ex-employee run are not exported.
 
+Record discussions are `chat_channels` rows of kind `record` with exactly one of `ticket_id`, `project_id`,
+`candidate_id` or `expense_claim_id` set (a check enforces it) and a cascading foreign key, so deleting the record,
+including the candidate purge, deletes the discussion. They have no members, so they never appear in the chat list,
+chat pages, search or the live stream. Each record type decides who may read and write from the record's own access:
+tickets use helpdesk visibility minus the requester, projects use `project.read`, candidates need `recruitment.read`
+and hide the discussion from a candidate who is staff, and expense claims allow the claimant plus `expense.approve` or
+`expense.pay` scope over the claimant. The page shows the latest 50 messages; posting shares the 30 a minute chat
+limit. A post notifies the 10 most recent other writers plus the ticket assignee or the claimant, after checking each
+of them against the record's rules again, so people who lost access are skipped. Authors remove their own messages;
+`chat.moderate` holders (scope all) who can open the record remove anyone's, which writes `chat.remove`. Approvers and
+payers keep access to a claim's discussion after it is decided. The compliance export includes these messages, with
+the record key (for example `expense:<id>`) as the channel name.
+
 Live updates use Server-Sent Events at `GET /t/<slug>/chat/stream`. An event carries only the channel id and the message
 time (as the event id); the page then reloads its data through the normal permission checks. Streams hold no database
 connection: each app process keeps one Redis subscriber on the `<REDIS_PREFIX>:live` channel and fans events out to its
