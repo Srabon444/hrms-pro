@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { RELEASED_ON } from '../version';
 import { decrypt, encrypt } from './auth/crypto';
 import { authPool, ownerPool } from './db';
@@ -63,7 +63,7 @@ export async function ensureInstance(): Promise<void> {
 		.onConflictDoNothing();
 }
 
-export async function instanceKey() {
+async function instanceRow() {
 	const [row] = await authPool().db.select().from(instance);
 	if (!row) throw new AppError('not_found', 'This installation has no identity yet. Run the migrate command.', 404);
 	if (derive(row.privateKey) !== row.publicKey || instanceIdOf(row.publicKey) !== row.instanceId)
@@ -72,7 +72,24 @@ export async function instanceKey() {
 			'The installation identity does not match its key. Restore APP_ENC_KEYS and the database from the same backup, or contact your vendor.',
 			409
 		);
+	return row;
+}
+
+export async function instanceKey() {
+	const row = await instanceRow();
 	return { instanceId: row.instanceId, publicKey: row.publicKey };
+}
+
+export const INSTANCE_REQUEST_PREFIX = 'HRMSA1';
+
+export async function instanceSigner() {
+	const row = await instanceRow();
+	const key = createPrivateKey(decrypt(row.privateKey, undefined, AAD));
+	return {
+		instanceId: row.instanceId,
+		publicKey: row.publicKey,
+		sign: (body: string) => sign(null, Buffer.from(`${INSTANCE_REQUEST_PREFIX}.${body}`), key).toString('base64url')
+	};
 }
 
 export async function instanceIdentity() {

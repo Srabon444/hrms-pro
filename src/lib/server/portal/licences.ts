@@ -175,7 +175,7 @@ async function checkTerms(tx: PortalTx, customerId: string, l: Licence, request:
 		throw new AppError('sandbox_seats', `A sandbox can have at most ${cap.seats} seats, as many as production.`);
 }
 
-async function dbClockSkew(tx: PortalTx) {
+export async function dbClockSkew(tx: PortalTx) {
 	const [{ ms }] = await tx.execute<{ ms: string }>(
 		sql`select (extract(epoch from clock_timestamp()) * 1000)::bigint::text as ms`
 	);

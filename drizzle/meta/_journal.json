@@ -722,6 +722,13 @@
       "when": 1795948549587,
       "tag": "0102_licence_clock",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1795964619418,
+      "tag": "0103_licence_leases",
+      "breakpoints": true
     }
   ]
 }

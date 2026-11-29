@@ -150,3 +150,34 @@ export const licenceVersions = pgTable(
 		)
 	]
 );
+
+export const activations = pgTable(
+	'activations',
+	{
+		id: uuid().primaryKey(),
+		licenceId: uuid()
+			.notNull()
+			.references(() => licences.id),
+		codeHash: text().notNull().unique(),
+		createdBy: uuid()
+			.notNull()
+			.references(() => staff.id),
+		createdAt: tstz().notNull().defaultNow(),
+		expiresAt: tstz().notNull(),
+		instanceId: text(),
+		appUrl: text(),
+		appVersion: text(),
+		seq: integer(),
+		lease: text(),
+		tokenSealed: text(),
+		activatedAt: tstz(),
+		revokedAt: tstz()
+	},
+	(t) => [
+		index().on(t.licenceId),
+		check(
+			'activations_used',
+			sql`(${t.activatedAt} is null) = (${t.lease} is null) and (${t.lease} is null) = (${t.tokenSealed} is null) and (${t.lease} is null) = (${t.seq} is null) and (${t.lease} is null) = (${t.instanceId} is null)`
+		)
+	]
+);

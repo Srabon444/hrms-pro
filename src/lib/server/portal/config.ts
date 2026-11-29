@@ -5,7 +5,8 @@ const schema = z.object({
 	NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
 	PORTAL_DATABASE_URL: z.string().url(),
 	PORTAL_ENC_KEYS: z.string().min(10),
-	PORTAL_LICENCE_KEYS: z.string().optional()
+	PORTAL_LICENCE_KEYS: z.string().optional(),
+	PORTAL_LEASE_KEYS: z.string().optional()
 });
 
 let cached: (z.infer<typeof schema> & { ring: KeyRing }) | undefined;

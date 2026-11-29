@@ -111,6 +111,18 @@ export const licences = pgTable(
 	]
 );
 
+export const licenceLeases = pgTable(
+	'licence_leases',
+	{
+		licenceId: uuid().primaryKey(),
+		seq: integer().notNull(),
+		document: text().notNull(),
+		token: text().notNull(),
+		updatedAt: updatedAt()
+	},
+	(t) => [check('licence_leases_seq_ck', sql`${t.seq} > 0`)]
+);
+
 export const platformAudit = pgTable('platform_audit', {
 	id: uuid().primaryKey().defaultRandom(),
 	actorUserId: uuid(),

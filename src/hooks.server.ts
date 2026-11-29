@@ -38,7 +38,7 @@ const FORM_TYPES = new Set(['application/x-www-form-urlencoded', 'multipart/form
 
 const unsupported = (request: Request, pathname: string) => {
 	const type = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
-	return !SAFE_METHODS.has(request.method) && !pathname.startsWith('/api/') && !FORM_TYPES.has(type);
+	return !SAFE_METHODS.has(request.method) && !/^\/(portal\/)?api\//.test(pathname) && !FORM_TYPES.has(type);
 };
 
 const portalRoute: Handle = async ({ event, resolve }) => {

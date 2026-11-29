@@ -178,18 +178,19 @@ describe('licence screens', () => {
 
 		const { instanceId } = await instanceKey();
 		const doc = signTest(testLicence(instanceId, { customer: 'Owner Co' }));
-		await expect(post(actions.default, hr, form({ licence: doc }))).rejects.toMatchObject({ status: 403 });
-		expect(await post(actions.default, owner, form({ licence: doc }))).toMatchObject({
+		await expect(post(actions.install, hr, form({ licence: doc }))).rejects.toMatchObject({ status: 403 });
+		await expect(post(actions.activate, hr, form({ code: 'x' }))).rejects.toMatchObject({ status: 403 });
+		expect(await post(actions.install, owner, form({ licence: doc }))).toMatchObject({
 			done: 'Licence for Owner Co (version 1) installed.'
 		});
 		const tenantDoc = testLicence(instanceId, { scope: 'tenant', tenant_id: t.id });
 		delete tenantDoc.max_tenants;
 		delete tenantDoc.host;
-		expect(await post(actions.default, owner, form({ licence: signTest(tenantDoc) }))).toMatchObject({
+		expect(await post(actions.install, owner, form({ licence: signTest(tenantDoc) }))).toMatchObject({
 			status: 400,
 			data: { message: expect.stringContaining('platform admin installs it') }
 		});
-		expect(await post(actions.default, owner, form({ licence: `${doc.slice(0, -3)}AAA` }))).toMatchObject({
+		expect(await post(actions.install, owner, form({ licence: `${doc.slice(0, -3)}AAA` }))).toMatchObject({
 			status: 400
 		});
 		await installTestLicence();
@@ -209,7 +210,8 @@ describe('licence screens', () => {
 		const forTenant = testLicence(instanceId, { scope: 'tenant', tenant_id: t.id, customer: 'Tenant Co' });
 		delete forTenant.max_tenants;
 		delete forTenant.host;
-		expect(await post(actions.default, owner, form({ licence: signTest(forTenant) }))).toMatchObject({ status: 403 });
+		expect(await post(actions.install, owner, form({ licence: signTest(forTenant) }))).toMatchObject({ status: 403 });
+		expect(await post(actions.activate, owner, form({ code: 'x' }))).toMatchObject({ status: 403 });
 
 		const admin = {
 			user: { userId: (await createUser()).id, isPlatformAdmin: true, totpEnabled: true },
@@ -278,7 +280,8 @@ describe('restricted writes', () => {
 			expect(await blocks('leave', 'leave?/apply')).toBe(true);
 			expect(await blocks('notifications', 'notifications?/readAll')).toBe(false);
 			expect(await blocks('notifications', 'notifications?/remove&/readAll')).toBe(true);
-			expect(await blocks('settings/licence', 'settings/licence')).toBe(false);
+			expect(await blocks('settings/licence', 'settings/licence?/install')).toBe(false);
+			expect(await blocks('settings/licence', 'settings/licence?/activate')).toBe(false);
 			expect(await blocks('settings/licence', 'settings/licence?/other')).toBe(true);
 			expect(await licenceBlocks(t.id, null, url('nowhere'))).toBe(true);
 			await expect(assertWritable(t.id)).rejects.toMatchObject({ status: 402, message: LICENCE_BLOCKED });
