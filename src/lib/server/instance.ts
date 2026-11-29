@@ -1,4 +1,5 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject } from 'node:crypto';
+import { RELEASED_ON } from '../version';
 import { decrypt, encrypt } from './auth/crypto';
 import { authPool, ownerPool } from './db';
 import { instance } from './db/schema';
@@ -11,7 +12,9 @@ export const instanceIdOf = (publicKey: string) =>
 	createHash('sha256').update(Buffer.from(publicKey, 'base64url')).digest('base64url');
 export type Usage = { tenants: number; seats: number };
 export const requestCode = (instanceId: string, publicKey: string, usage: Usage) =>
-	`HRMSR1.${Buffer.from(JSON.stringify({ instance_id: instanceId, public_key: publicKey, ...usage })).toString('base64url')}`;
+	`HRMSR1.${Buffer.from(
+		JSON.stringify({ instance_id: instanceId, public_key: publicKey, ...usage, released_on: RELEASED_ON })
+	).toString('base64url')}`;
 
 function derive(blob: string) {
 	try {
@@ -36,11 +39,8 @@ export async function ensureInstance(): Promise<void> {
 		.onConflictDoNothing();
 }
 
-export async function instanceIdentity() {
-	const [[row], [usage]] = await Promise.all([
-		authPool().db.select().from(instance),
-		authPool().sql<Usage[]>`select tenants, seats from licence_usage(null)`
-	]);
+export async function instanceKey() {
+	const [row] = await authPool().db.select().from(instance);
 	if (!row) throw new AppError('not_found', 'This installation has no identity yet. Run the migrate command.', 404);
 	if (derive(row.privateKey) !== row.publicKey || instanceIdOf(row.publicKey) !== row.instanceId)
 		throw new AppError(
@@ -48,9 +48,13 @@ export async function instanceIdentity() {
 			'The installation identity does not match its key. Restore APP_ENC_KEYS and the database from the same backup, or contact your vendor.',
 			409
 		);
-	return {
-		instanceId: row.instanceId,
-		requestCode: requestCode(row.instanceId, row.publicKey, usage),
-		...usage
-	};
+	return { instanceId: row.instanceId, publicKey: row.publicKey };
+}
+
+export async function instanceIdentity() {
+	const [key, [usage]] = await Promise.all([
+		instanceKey(),
+		authPool().sql<Usage[]>`select tenants, seats from licence_usage(null)`
+	]);
+	return { instanceId: key.instanceId, requestCode: requestCode(key.instanceId, key.publicKey, usage), ...usage };
 }

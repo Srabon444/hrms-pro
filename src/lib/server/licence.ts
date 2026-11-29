@@ -1,0 +1,377 @@
+import { sign, verify, type KeyObject } from 'node:crypto';
+import { and, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { RELEASED_ON } from '../version';
+import { authPool } from './db';
+import { licences, platformAudit, tenants } from './db/schema';
+import { AppError } from './errors';
+import { instanceKey } from './instance';
+import { licenceKeys } from './licence-keys';
+
+export const LICENCE_PREFIX = 'HRMSL1';
+export const LICENCE_MAX_BYTES = 16 * 1024;
+export const FEATURES = ['api', 'sso', 'scim', 'webhooks', 'ai_platform'] as const;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+export const CLOCK_TOLERANCE = 72 * HOUR;
+const MAX_CACHED = 10_000;
+
+const when = z.iso.datetime({ offset: true });
+const ids = z.union([z.literal('*'), z.array(z.string().min(1).max(64)).max(500)]);
+
+export const licenceSchema = z
+	.strictObject({
+		v: z.literal(1),
+		id: z.uuid(),
+		version: z.int().min(1).max(1_000_000),
+		customer: z.string().min(1).max(200),
+		plan: z.string().max(100),
+		kind: z.enum(['trial', 'subscription', 'perpetual', 'sandbox']),
+		mode: z.enum(['online', 'offline']),
+		scope: z.enum(['instance', 'tenant']),
+		instance_id: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+		tenant_id: z.uuid().optional(),
+		issued_at: when,
+		starts_at: when,
+		expires_at: when.nullable(),
+		updates_until: z.iso.date().nullable(),
+		seats: z.int().min(0).max(100_000_000),
+		modules: ids,
+		suites: ids,
+		features: z.array(z.enum(FEATURES)).max(FEATURES.length),
+		max_tenants: z.int().min(1).max(1_000_000).optional(),
+		host: z.boolean().optional(),
+		grace_days: z.int().min(0).max(90),
+		lease_days: z.int().min(1).max(365),
+		clock_reset_at: when.optional()
+	})
+	.superRefine((l, ctx) => {
+		const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
+		if ((l.scope === 'tenant') !== !!l.tenant_id) issue('tenant_id is required for, and only for, tenant licences');
+		if (l.scope === 'instance' && (l.max_tenants === undefined || l.host === undefined))
+			issue('instance licences need max_tenants and host');
+		if (l.scope === 'tenant' && (l.max_tenants !== undefined || l.host !== undefined))
+			issue('tenant licences cannot set max_tenants or host');
+		if ((l.kind === 'perpetual') !== !!l.updates_until) issue('updates_until is required for, and only for, perpetual');
+		if (l.expires_at === null && !(l.kind === 'perpetual' && l.mode === 'online'))
+			issue('only online perpetual licences may have no expiry');
+		if (l.expires_at && Date.parse(l.expires_at) <= Date.parse(l.starts_at))
+			issue('expires_at must be after starts_at');
+		if (l.mode === 'offline' && l.expires_at && Date.parse(l.expires_at) - Date.parse(l.issued_at) > 366 * DAY)
+			issue('offline licences last at most 12 months');
+	});
+
+export type Licence = z.infer<typeof licenceSchema>;
+export type LicenceState = 'active' | 'grace' | 'restricted';
+export type Entitlement = {
+	state: LicenceState;
+	reasons: string[];
+	licence: Licence | null;
+	cause: Licence | null;
+	graceUntil: Date | null;
+	host: boolean;
+};
+
+const invalid = (message: string) => new AppError('invalid_licence', message, 400);
+
+export function signLicence(payload: Licence, signers: { kid: string; key: KeyObject }[]): string {
+	const body = Buffer.from(JSON.stringify(licenceSchema.parse(payload))).toString('base64url');
+	const message = Buffer.from(`${LICENCE_PREFIX}.${body}`);
+	return [
+		LICENCE_PREFIX,
+		body,
+		...signers.map((s) => `${s.kid}:${sign(null, message, s.key).toString('base64url')}`)
+	].join('.');
+}
+
+let ring: ReturnType<typeof licenceKeys> | undefined;
+const parsedDocs = new Map<string, Licence>();
+const SIG = /^([a-z0-9]{1,16}):([A-Za-z0-9_-]{86})$/;
+
+export function readLicence(raw: string): Licence {
+	const doc = raw.trim();
+	if (Buffer.byteLength(doc) > LICENCE_MAX_BYTES) throw invalid('That licence file is too large.');
+	const known = parsedDocs.get(doc);
+	if (known) return known;
+	const parts = doc.split('.');
+	if (parts[0] !== LICENCE_PREFIX || parts.length < 3 || parts.length > 4 || !/^[A-Za-z0-9_-]+$/.test(parts[1]))
+		throw invalid('That is not a licence file.');
+	const message = Buffer.from(`${LICENCE_PREFIX}.${parts[1]}`);
+	ring ??= licenceKeys();
+	const keys = ring;
+	const signed = parts.slice(2).some((p) => {
+		const m = SIG.exec(p);
+		const k = m && keys.get(m[1]);
+		return !!m && k?.class === 'licence' && verify(null, message, k.key, Buffer.from(m[2], 'base64url'));
+	});
+	if (!signed) throw invalid('The licence signature is not valid.');
+	let json: unknown;
+	try {
+		json = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+	} catch {
+		throw invalid('That is not a licence file.');
+	}
+	const parsed = licenceSchema.safeParse(json);
+	if (!parsed.success) throw invalid(`The licence is not valid: ${parsed.error.issues[0]?.message ?? 'bad format'}.`);
+	if (parsedDocs.size >= MAX_CACHED) parsedDocs.clear();
+	parsedDocs.set(doc, parsed.data);
+	return parsed.data;
+}
+
+const bodyOf = (doc: string) => doc.trim().split('.')[1];
+const RANK: Record<LicenceState, number> = { active: 0, grace: 1, restricted: 2 };
+type Window = Pick<Entitlement, 'state' | 'reasons' | 'graceUntil' | 'cause'>;
+
+function windowOf(l: Licence, now: number): Window {
+	const restricted = (reason: string) => ({
+		state: 'restricted' as const,
+		reasons: [reason],
+		graceUntil: null,
+		cause: l
+	});
+	if (l.mode === 'online') return restricted('not_activated');
+	if (l.updates_until && l.updates_until < RELEASED_ON) return restricted('updates');
+	if (now + CLOCK_TOLERANCE < Date.parse(l.starts_at)) return restricted('not_started');
+	const active = { state: 'active' as const, reasons: [], graceUntil: null, cause: l };
+	if (!l.expires_at) return active;
+	const end = Date.parse(l.expires_at);
+	if (now <= end) return active;
+	const graceUntil = end + l.grace_days * DAY;
+	return now <= graceUntil
+		? { state: 'grace', reasons: ['expired'], graceUntil: new Date(graceUntil), cause: l }
+		: restricted('expired');
+}
+
+const current = (docs: Licence[], now: number) =>
+	docs.filter((l) => Date.parse(l.starts_at) - CLOCK_TOLERANCE <= now).sort((a, b) => b.version - a.version)[0] ??
+	docs.sort((a, b) => a.version - b.version)[0];
+
+export function evaluate(input: {
+	docs: Licence[];
+	instanceId: string;
+	tenantId: string;
+	rank: number | null;
+	now: number;
+}): Entitlement {
+	const { instanceId, tenantId, now } = input;
+	const docs = input.docs.filter(
+		(l) => l.instance_id === instanceId && (l.scope === 'instance' || l.tenant_id === tenantId)
+	);
+	const inst = current(
+		docs.filter((l) => l.scope === 'instance'),
+		now
+	);
+	const host = inst?.host ?? false;
+	const none = (reason: string, licence: Licence | null = null): Entitlement => ({
+		state: 'restricted',
+		reasons: [reason],
+		licence,
+		cause: licence,
+		graceUntil: null,
+		host
+	});
+	if (!inst) return none('no_licence');
+	const floor = Math.max(...docs.map((l) => Date.parse(l.issued_at)));
+	if (now < floor - CLOCK_TOLERANCE) return none('clock', inst);
+	const base = windowOf(inst, now);
+	if (base.state === 'restricted') return { ...base, licence: inst, host };
+	if (!host) {
+		if (input.rank !== null && input.rank > (inst.max_tenants ?? 0)) return none('tenant_cap', inst);
+		return { ...base, licence: inst, host };
+	}
+	const own = current(
+		docs.filter((l) => l.scope === 'tenant'),
+		now
+	);
+	if (!own) return none('no_licence');
+	const w = windowOf(own, now);
+	const worst = RANK[w.state] >= RANK[base.state] ? w : base;
+	return { ...worst, reasons: [...new Set([...base.reasons, ...w.reasons])], licence: own, host };
+}
+
+const TTL = 60_000;
+const cache = new Map<string, { at: number; value: Promise<Entitlement> }>();
+
+export const bustLicences = () => cache.clear();
+
+async function liveDocs(tenantIds: string[]) {
+	const rows = await authPool()
+		.db.select({ document: licences.document })
+		.from(licences)
+		.where(
+			and(
+				isNull(licences.removedAt),
+				or(isNull(licences.boundTenantId), tenantIds.length ? inArray(licences.boundTenantId, tenantIds) : undefined)
+			)
+		);
+	return rows.flatMap((r) => {
+		try {
+			return [readLicence(r.document)];
+		} catch {
+			return [];
+		}
+	});
+}
+
+async function ranks(tenantIds: string[]): Promise<Map<string, number>> {
+	const rows = await authPool().sql<{ id: string; rank: number }[]>`
+		select id, rank::int from (
+			select id, row_number() over (order by created_at, id) as rank from tenants where status = 'active'
+		) r where id = any(${tenantIds}::uuid[])`;
+	return new Map(rows.map((r) => [r.id, r.rank]));
+}
+
+let verified: ReturnType<typeof instanceKey> | undefined;
+const verifiedKey = () =>
+	(verified ??= instanceKey().catch((err) => {
+		verified = undefined;
+		throw err;
+	}));
+
+export async function entitlements(tenantIds: string[]): Promise<Map<string, Entitlement>> {
+	const [key, docs] = await Promise.all([verifiedKey(), liveDocs(tenantIds)]);
+	const shared = docs.filter((l) => l.scope === 'instance');
+	const byTenant = Map.groupBy(
+		docs.filter((l) => l.scope === 'tenant'),
+		(l) => l.tenant_id!
+	);
+	const host = shared.some((l) => l.instance_id === key.instanceId && l.host);
+	const rank = tenantIds.length && !host ? await ranks(tenantIds) : new Map<string, number>();
+	const now = Date.now();
+	return new Map(
+		tenantIds.map((id) => [
+			id,
+			evaluate({
+				docs: [...shared, ...(byTenant.get(id) ?? [])],
+				instanceId: key.instanceId,
+				tenantId: id,
+				rank: rank.get(id) ?? null,
+				now
+			})
+		])
+	);
+}
+
+export function entitlement(tenantId: string): Promise<Entitlement> {
+	const hit = cache.get(tenantId);
+	if (hit && Date.now() - hit.at < TTL) return hit.value;
+	if (cache.size >= MAX_CACHED) cache.clear();
+	const value = entitlements([tenantId]).then((m) => m.get(tenantId)!);
+	value.catch(() => cache.delete(tenantId));
+	cache.set(tenantId, { at: Date.now(), value });
+	return value;
+}
+
+export async function installLicence(raw: string, actorUserId: string | null, opts: { scope?: Licence['scope'] } = {}) {
+	const l = readLicence(raw);
+	const doc = raw.trim();
+	if (opts.scope && l.scope !== opts.scope)
+		throw invalid('This licence is for one organisation; the platform admin installs it.');
+	const { instanceId } = await verifiedKey();
+	if (l.instance_id !== instanceId) throw invalid('This licence is for another installation.');
+	const now = Date.now();
+	if (Date.parse(l.issued_at) > now + CLOCK_TOLERANCE)
+		throw invalid('This licence is issued in the future. Check the server clock (NTP).');
+	if (Date.parse(l.starts_at) > now + CLOCK_TOLERANCE)
+		throw invalid(`This licence starts on ${day(l.starts_at)}. Install it on or after that day.`);
+	const result = await authPool().db.transaction(async (tx) => {
+		await tx.execute(sql`select pg_advisory_xact_lock(hashtext('licence-install'))`);
+		if (l.tenant_id) {
+			const [t] = await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, l.tenant_id));
+			if (!t) throw invalid('This licence is for an organisation that does not exist here.');
+		}
+		const bound = l.tenant_id ? eq(licences.boundTenantId, l.tenant_id) : isNull(licences.boundTenantId);
+		const live = await tx
+			.select({
+				id: licences.id,
+				licenceId: licences.licenceId,
+				version: licences.version,
+				document: licences.document
+			})
+			.from(licences)
+			.where(and(eq(licences.scope, l.scope), bound, isNull(licences.removedAt)));
+		const same = live.filter((r) => r.licenceId === l.id);
+		if (same.some((r) => r.version > l.version)) throw invalid('A newer version of this licence is already installed.');
+		if (same.some((r) => r.version === l.version)) {
+			if (same.some((r) => r.version === l.version && bodyOf(r.document) === bodyOf(doc))) return 'unchanged' as const;
+			throw invalid('A different licence with this version is already installed.');
+		}
+		const [prior] = await tx
+			.select({ id: licences.id })
+			.from(licences)
+			.where(and(eq(licences.licenceId, l.id), gte(licences.version, l.version)));
+		if (prior) throw invalid('This licence version was replaced earlier and cannot be installed again.');
+		const newest = Math.max(
+			0,
+			...live.flatMap((r) => {
+				try {
+					return [Date.parse(readLicence(r.document).issued_at)];
+				} catch {
+					return [];
+				}
+			})
+		);
+		if (Date.parse(l.issued_at) < newest) throw invalid('A licence issued later is already installed.');
+		const replaced = live.filter((r) => r.licenceId !== l.id).map((r) => r.id);
+		if (replaced.length) await tx.update(licences).set({ removedAt: new Date() }).where(inArray(licences.id, replaced));
+		await tx.insert(licences).values({
+			scope: l.scope,
+			boundTenantId: l.tenant_id ?? null,
+			licenceId: l.id,
+			version: l.version,
+			document: doc
+		});
+		await tx.insert(platformAudit).values({
+			actorUserId,
+			action: 'licence.install',
+			target: l.id,
+			meta: { version: l.version, scope: l.scope, tenantId: l.tenant_id ?? null, replaced: replaced.length }
+		});
+		return 'installed' as const;
+	});
+	bustLicences();
+	return { licence: l, result };
+}
+
+const day = (iso: string | Date | null | undefined) => (iso ? new Date(iso).toISOString().slice(0, 10) : '');
+
+const REASONS: Record<string, (e: Entitlement) => string> = {
+	no_licence: () => 'There is no licence for this organisation.',
+	not_activated: () => 'This online licence is not activated yet.',
+	updates: (e) =>
+		`This version of the app was released after the licence's updates period (${e.cause?.updates_until}).`,
+	not_started: (e) => `The licence starts on ${day(e.cause?.starts_at)}.`,
+	expired: (e) =>
+		e.state === 'grace'
+			? `The licence expired on ${day(e.cause?.expires_at)}. Changes stop on ${day(e.graceUntil)}.`
+			: `The licence expired on ${day(e.cause?.expires_at)}.`,
+	clock: () => 'The server clock is earlier than the licence allows. Fix the server time (NTP).',
+	tenant_cap: () => 'This organisation is beyond the number of organisations the licence allows.'
+};
+
+export const licenceNotice = (e: Entitlement): string | null =>
+	e.state === 'active' ? null : e.reasons.map((r) => REASONS[r]?.(e) ?? r).join(' ');
+
+export const licenceSummary = (e: Entitlement) =>
+	e.licence && {
+		id: e.licence.id,
+		version: e.licence.version,
+		customer: e.licence.customer,
+		plan: e.licence.plan,
+		kind: e.licence.kind,
+		scope: e.licence.scope,
+		expires: day(e.licence.expires_at) || null,
+		seats: e.licence.seats,
+		modules: e.licence.modules === '*' ? 'All' : String(e.licence.modules.length),
+		features: e.licence.features
+	};
+
+export async function licenceFromForm(form: FormData): Promise<string> {
+	const file = form.get('file');
+	if (file instanceof File && file.size) {
+		if (file.size > LICENCE_MAX_BYTES) throw invalid('That licence file is too large.');
+		return file.text();
+	}
+	const text = form.get('licence');
+	return typeof text === 'string' ? text : '';
+}

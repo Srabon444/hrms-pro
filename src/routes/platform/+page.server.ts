@@ -6,6 +6,7 @@ import { memberships, tenants } from '#lib/server/db/schema/index.ts';
 import { actionError, field } from '#lib/server/http/forms.ts';
 import { AppError } from '#lib/server/errors.ts';
 import { instanceIdentity } from '#lib/server/instance.ts';
+import { entitlements, installLicence, licenceFromForm, licenceNotice } from '#lib/server/licence.ts';
 import { CURRENCIES } from '#lib/money.ts';
 import { provisionTenant, setTenantAi, setTenantStatus } from '#lib/server/platform/tenants.ts';
 import { NEUTRAL_LOCALE, TIMEZONES } from '#lib/server/settings.ts';
@@ -31,8 +32,14 @@ export const load: PageServerLoad = async ({ locals }) => {
 		.leftJoin(memberships, eq(memberships.tenantId, tenants.id))
 		.groupBy(tenants.id)
 		.orderBy(tenants.name);
+	const licences = await entitlements(rows.map((t) => t.id)).catch((err) =>
+		err instanceof AppError ? new Map() : Promise.reject(err)
+	);
 	return {
-		tenants: rows,
+		tenants: rows.map((t) => {
+			const e = licences.get(t.id);
+			return { ...t, licence: e ? { state: e.state, notice: licenceNotice(e), id: e.licence?.id ?? null } : null };
+		}),
 		instance: await instanceIdentity().catch((err) => (err instanceof AppError ? err.message : Promise.reject(err))),
 		timezones: TIMEZONES,
 		currencies: Object.keys(CURRENCIES),
@@ -80,6 +87,20 @@ export const actions: Actions = {
 			return actionError(err, locals.requestId);
 		}
 		return { updated: true };
+	},
+	licence: async ({ request, locals }) => {
+		const user = admin(locals);
+		try {
+			const { licence, result } = await installLicence(await licenceFromForm(await request.formData()), user.userId);
+			return {
+				licenceDone:
+					result === 'unchanged'
+						? 'That licence is already installed.'
+						: `Licence for ${licence.customer} (version ${licence.version}, ${licence.scope === 'tenant' ? 'one organisation' : 'this installation'}) installed.`
+			};
+		} catch (err) {
+			return actionError(err, locals.requestId);
+		}
 	},
 	aiPlatform: async ({ request, locals }) => {
 		const user = admin(locals);

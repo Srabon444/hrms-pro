@@ -17,6 +17,7 @@
 		<a href="/" class="ml-auto text-sm text-brand-600 hover:underline">Home</a>
 	</div>
 	<Alert message={form?.message} />
+	{#if form && 'licenceDone' in form}<Alert tone="info" message={form.licenceDone} />{/if}
 	{#if form && 'created' in form}
 		<Alert tone="info" message="Organisation {form.created} created. The owner invitation was emailed." />
 	{/if}
@@ -42,6 +43,25 @@
 				</div>
 			</dl>
 		{/if}
+	</section>
+
+	<section class="panel" aria-label="Install a licence">
+		<h2 class="section-title">Install a licence</h2>
+		<p class="mt-1 text-sm text-slate-600">
+			An installation licence covers this server; an organisation licence attaches to the organisation it names.
+		</p>
+		<form method="POST" action="?/licence" enctype="multipart/form-data" class="mt-3 space-y-3">
+			<label class="block text-sm text-slate-700">
+				Licence file
+				<input name="file" type="file" accept=".lic,.txt,text/plain" class="mt-1 block w-full text-sm" />
+			</label>
+			<label class="block text-sm text-slate-700">
+				Or paste the licence
+				<textarea name="licence" rows="3" maxlength={16384} class="input mt-1 block w-full font-mono text-xs"
+				></textarea>
+			</label>
+			<Button type="submit">Install licence</Button>
+		</form>
 	</section>
 
 	<section class="panel">
@@ -78,7 +98,7 @@
 					class="px-4 py-2"
 				>
 					Status
-				</th><th class="px-4 py-2">Platform AI</th><th></th>
+				</th><th class="px-4 py-2">Licence</th><th class="px-4 py-2">Platform AI</th><th></th>
 			</tr>
 		</thead>
 		<tbody class="divide-y divide-slate-200">
@@ -88,6 +108,14 @@
 					<td class="px-4 py-2 font-mono">/t/{t.slug}</td>
 					<td class="px-4 py-2">{t.members}</td>
 					<td class="px-4 py-2"><Badge status={t.status} /></td>
+					<td class="px-4 py-2" data-testid="tenant-licence">
+						{#if t.licence && t.status === 'active'}
+							<span class="font-medium">{t.licence.state}</span>
+							{#if t.licence.notice}<span class="block text-xs text-slate-600">{t.licence.notice}</span>{/if}
+						{:else}
+							<span class="text-slate-500">-</span>
+						{/if}
+					</td>
 					<td class="px-4 py-2">
 						<form method="POST" action="?/aiPlatform">
 							<input type="hidden" name="tenantId" value={t.id} />

@@ -105,6 +105,17 @@
 				</button>
 			</form>
 		</header>
+		{#if data.licence.sandbox}
+			<p class="bg-amber-100 px-4 py-1.5 text-center text-sm font-medium text-amber-900 sm:px-6">
+				Not for production: this server runs on a sandbox licence.
+			</p>
+		{/if}
+		{#if data.licence.notice}
+			<p role="alert" class="bg-red-50 px-4 py-2 text-sm text-red-800 sm:px-6" data-testid="licence-banner">
+				{data.licence.notice}
+				<a href={`${root}/settings/licence`} class="font-medium underline">Open licence settings</a>
+			</p>
+		{/if}
 		<main class="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">{@render children()}</main>
 	</div>
 </div>

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { testKeysLoaded } from './licence-test-hook';
 
 const bool = z
 	.string()
@@ -75,6 +76,7 @@ export function config(): Config {
 		const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
 		throw new Error(`Invalid environment configuration: ${issues}`);
 	}
-	cached = parsed.data;
+	const test = testKeysLoaded();
+	cached = { ...parsed.data, TEST_MODE: parsed.data.TEST_MODE && test, AI_FAKE: parsed.data.AI_FAKE && test };
 	return cached;
 }

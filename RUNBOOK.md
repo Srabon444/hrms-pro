@@ -52,7 +52,7 @@ variable.
 | `HRMS_APP_DB_PASSWORD` `HRMS_AUTH_DB_PASSWORD` | `migrate` creates or updates the two roles with these.                                 |
 | `APP_ENC_KEYS`                               | `kid:base64(32 bytes)`, comma separated. The first key encrypts; all keys decrypt.       |
 | `METRICS_TOKEN`                              | Bearer token for `/metrics`.                                                             |
-| `TEST_MODE`                                  | Enables e2e fixture endpoints. Refused when `NODE_ENV=production`.                       |
+| `TEST_MODE`                                  | Enables e2e fixture endpoints. Needs the test key preload; refused in production.        |
 | `RL_*`, `TOTP_FAILS_PER_15MIN`               | Rate limits (login, reset, invite, mutations, downloads, 2FA). Defaults in `config.ts`.  |
 | `GOOGLE_CLIENT_ID` `GOOGLE_CLIENT_SECRET`    | Optional Google sign-in.                                                                 |
 | `AI_PLATFORM_GEMINI` `GEMINI_API_KEY`        | Platform Gemini key for tenants without their own. Off by default; turn on only with a paid key (free-tier traffic may be used for training). |
@@ -77,7 +77,7 @@ The owner role cannot be edited or removed from the last owner. Every other buil
 ## Installation identity
 
 `migrate` gives every installation one Ed25519 key pair. The instance ID is the SHA-256 of its public key; the private
-key is stored encrypted with `APP_ENC_KEYS`, and only the auth role can read the row. Licences will be bound to this ID.
+key is stored encrypted with `APP_ENC_KEYS`, and only the auth role can read the row. Licences are bound to this ID.
 
 ```bash
 npm run cli -- licence-info   # instance ID, active organisations, seats in use and the request code for the vendor
@@ -88,6 +88,32 @@ or `APP_ENC_KEYS` no longer holds the key that encrypted it, the command fails a
 identity does not match its key." instead of the code; the rest of the platform page keeps working. Restoring a
 backup keeps the identity; a fresh database, or a backup taken before this release, gets a new one. Losing
 `APP_ENC_KEYS` loses the identity key, so back it up with the database.
+
+## Licence
+
+Every installation needs a signed licence bound to its instance ID. The vendor issues it from the request code above.
+
+```bash
+npm run cli -- migrate --licence ./hrms.lic   # upgrade and install in one step, so the app never starts unlicensed
+npm run cli -- licence-install ./hrms.lic     # install or renew later
+npm run cli -- licence-check                  # state and reasons per organisation; exit 1 if any is restricted
+```
+
+The owner can also install it in Settings → Licence (file or pasted text), and the platform admin under "Install a
+licence" on the platform page, which also takes organisation licences on a hosted server. Installing checks the
+signature, the instance ID and the organisation, refuses a lower or reused version, one issued before the installed
+licence, and one that has not started yet (install a renewal on or after its start day), then replaces the previous
+licence.
+
+- States: `active`; `grace` after expiry, for the licence's grace days (14 by default); `restricted` after that, or
+  when the licence is missing, for another server, not started, past its updates period, beyond its organisation
+  count, or when the server clock is more than 72 hours before the newest issue time (fix NTP).
+- Owners and HR admins see a banner in grace and restricted; a sandbox licence shows "Not for production" to everyone.
+- Nothing is enforced yet in this release; enforcement follows in the next licensing releases.
+- The supported production build is the Docker image. Its build runs `npm run release:prepare`, which removes the test
+  key hook, and `npm run check:release`, which fails if any test key material is left. `npm run build` refuses to run
+  until the hook is removed; tests use `npm run build:e2e`. `TEST_MODE`, the fixture route and `db:seed` work only
+  with the test key preload that the dev and test scripts load.
 
 ## Company sign-in (SSO)
 
