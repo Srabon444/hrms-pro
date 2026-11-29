@@ -33,7 +33,7 @@ export default defineConfig({
 			env: { ...(process.env as Record<string, string>), ...e2eEnv, LOG_LEVEL: 'info' }
 		},
 		{
-			command: 'node build',
+			command: 'node --import ./tests/licence-test-preload.mjs build',
 			url: `${E2E_PORTAL_URL}/portal/healthz`,
 			reuseExistingServer: !process.env.CI,
 			timeout: 60_000,

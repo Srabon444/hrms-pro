@@ -8,6 +8,8 @@
 			<a href="/portal" class="font-semibold text-brand-700 no-underline">Licence portal</a>
 			{#if data.staff}
 				<nav aria-label="Portal" class="flex flex-wrap gap-3 text-sm">
+					<a href="/portal/licences" class="text-brand-600 hover:underline">Licences</a>
+					<a href="/portal/customers" class="text-brand-600 hover:underline">Customers</a>
 					{#if data.staff.roles.includes('admin')}
 						<a href="/portal/staff" class="text-brand-600 hover:underline">Staff</a>
 						<a href="/portal/audit" class="text-brand-600 hover:underline">Audit</a>

@@ -8,6 +8,20 @@
       "when": 1795954583121,
       "tag": "0000_portal_staff",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795961251140,
+      "tag": "0001_portal_licences",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795962216772,
+      "tag": "0002_portal_one_live_licence",
+      "breakpoints": true
     }
   ]
 }

@@ -3,6 +3,7 @@ import { RELEASED_ON } from '../version';
 import { decrypt, encrypt } from './auth/crypto';
 import { authPool, ownerPool } from './db';
 import { instance } from './db/schema';
+import { z } from 'zod';
 import { AppError } from './errors';
 
 const AAD = 'instance-key';
@@ -15,6 +16,29 @@ export const requestCode = (instanceId: string, publicKey: string, usage: Usage)
 	`HRMSR1.${Buffer.from(
 		JSON.stringify({ instance_id: instanceId, public_key: publicKey, ...usage, released_on: RELEASED_ON })
 	).toString('base64url')}`;
+
+const requestSchema = z.strictObject({
+	instance_id: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+	public_key: z.string().regex(/^[A-Za-z0-9_-]{40,200}$/),
+	tenants: z.int().min(0).max(10_000_000),
+	seats: z.int().min(0).max(100_000_000),
+	released_on: z.iso.date()
+});
+export type LicenceRequest = z.infer<typeof requestSchema>;
+
+export function readRequestCode(code: string): LicenceRequest {
+	const bad = () => new AppError('invalid_request_code', 'That is not a licence request code.', 400);
+	const [prefix, body, ...rest] = code.trim().split('.');
+	if (prefix !== 'HRMSR1' || !body || rest.length || body.length > 2000 || !/^[A-Za-z0-9_-]+$/.test(body)) throw bad();
+	let parsed;
+	try {
+		parsed = requestSchema.safeParse(JSON.parse(Buffer.from(body, 'base64url').toString()));
+	} catch {
+		throw bad();
+	}
+	if (!parsed.success || instanceIdOf(parsed.data.public_key) !== parsed.data.instance_id) throw bad();
+	return parsed.data;
+}
 
 function derive(blob: string) {
 	try {

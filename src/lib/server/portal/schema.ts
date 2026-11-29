@@ -1,5 +1,20 @@
 import { sql } from 'drizzle-orm';
-import { bigint, bigserial, check, index, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import {
+	bigint,
+	bigserial,
+	boolean,
+	check,
+	index,
+	integer,
+	jsonb,
+	pgTable,
+	text,
+	timestamp,
+	unique,
+	uniqueIndex,
+	uuid
+} from 'drizzle-orm/pg-core';
+import type { Licence } from '../licence';
 
 const tstz = () => timestamp({ withTimezone: true, mode: 'date' });
 
@@ -63,3 +78,75 @@ export const audit = pgTable('audit', {
 	prev: text().notNull().default(''),
 	hash: text().notNull().default('')
 });
+
+export const customers = pgTable(
+	'customers',
+	{
+		id: uuid().primaryKey().defaultRandom(),
+		name: text().notNull(),
+		contact: text().notNull().default(''),
+		createdAt: tstz().notNull().defaultNow()
+	},
+	(t) => [uniqueIndex('customers_name_key').on(sql`lower(${t.name})`)]
+);
+
+export const licences = pgTable(
+	'licences',
+	{
+		id: uuid().primaryKey(),
+		customerId: uuid()
+			.notNull()
+			.references(() => customers.id),
+		scope: text().$type<Licence['scope']>().notNull(),
+		instanceId: text().notNull(),
+		tenantId: uuid(),
+		revokedAt: tstz(),
+		createdAt: tstz().notNull().defaultNow()
+	},
+	(t) => [
+		index().on(t.customerId),
+		check('licences_scope_known', sql`${t.scope} in ('instance','tenant')`),
+		uniqueIndex('licences_one_live')
+			.on(t.instanceId, t.scope, sql`coalesce(${t.tenantId}::text, '')`)
+			.where(sql`${t.revokedAt} is null`)
+	]
+);
+
+export type RequestFacts = { tenants: number; seats: number; released_on: string };
+export const VERSION_STATUSES = ['pending', 'signed', 'rejected'] as const;
+
+export const licenceVersions = pgTable(
+	'licence_versions',
+	{
+		id: uuid().primaryKey().defaultRandom(),
+		licenceId: uuid()
+			.notNull()
+			.references(() => licences.id),
+		version: integer().notNull(),
+		status: text().$type<(typeof VERSION_STATUSES)[number]>().notNull(),
+		payload: jsonb().$type<Licence>().notNull(),
+		request: jsonb().$type<RequestFacts>(),
+		needsApproval: boolean().notNull(),
+		clockReset: boolean().notNull().default(false),
+		document: text(),
+		documentHash: text(),
+		requestedBy: uuid()
+			.notNull()
+			.references(() => staff.id),
+		requestedAt: tstz().notNull().defaultNow(),
+		decidedBy: uuid().references(() => staff.id),
+		decidedAt: tstz()
+	},
+	(t) => [
+		unique().on(t.licenceId, t.version),
+		uniqueIndex('licence_versions_one_pending')
+			.on(t.licenceId)
+			.where(sql`${t.status} = 'pending'`),
+		index().on(t.decidedBy, t.decidedAt),
+		check('licence_versions_status_known', sql`${t.status} in ('pending','signed','rejected')`),
+		check(
+			'licence_versions_signed_has_document',
+			sql`(${t.status} = 'signed') = (${t.document} is not null and ${t.documentHash} is not null)`
+		)
+	]
+);

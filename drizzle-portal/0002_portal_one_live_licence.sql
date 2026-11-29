@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "licences_one_live" ON "licences" USING btree ("instance_id","scope",coalesce("tenant_id"::text, '')) WHERE "licences"."revoked_at" is null;
