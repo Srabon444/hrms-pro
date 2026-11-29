@@ -693,7 +693,7 @@ erDiagram
 						<h3>Platform and access</h3>
 						<p>
 							tenants users sessions memberships roles role_permissions membership_roles invitations tenant_settings
-							files instance
+							files instance licences
 						</p>
 					</div>
 					<div>
@@ -801,7 +801,10 @@ erDiagram
 				<div class="roles">
 					<div>
 						<h3>Owner</h3>
-						<p>Holds every permission, configures the company and decides what HR and finance may grant.</p>
+						<p>
+							Holds every permission, configures the company, decides what HR and finance may grant and installs a
+							renewed licence in Settings → Licence.
+						</p>
 					</div>
 					<div>
 						<h3>HR admin</h3>
@@ -823,7 +826,8 @@ erDiagram
 						<h3>Platform admin</h3>
 						<p>
 							Creates and suspends tenants from a separate console, behind 2FA; has no tenant data access unless
-							invited. Reads the installation's instance ID and licence request code there.
+							invited. Reads the installation's instance ID and licence request code there, and installs licences for
+							the server or one organisation.
 						</p>
 					</div>
 				</div>
