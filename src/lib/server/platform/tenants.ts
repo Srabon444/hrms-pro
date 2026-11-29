@@ -15,7 +15,7 @@ import {
 } from '../db/schema';
 import { AppError } from '../errors';
 import { createInvitation, invitationMail } from '../invitations';
-import { bustLicences, tenantSlot } from '../licence';
+import { bustLicences, checkSeatOverage, tenantSlot } from '../licence';
 import { closeStreams } from '../live-bus';
 import { seedLeaveTypes } from '../leave-types';
 import { sendMail } from '../mail';
@@ -132,13 +132,18 @@ export async function setTenantStatus(tenantId: string, status: 'active' | 'susp
 	const [row] = await authPool().db.transaction(async (tx) => {
 		const [was] = await tx.select({ status: tenants.status }).from(tenants).where(eq(tenants.id, tenantId));
 		if (assertRoom && was && was.status !== 'active') await assertRoom(tx);
-		return tx.update(tenants).set({ status }).where(eq(tenants.id, tenantId)).returning({ id: tenants.id });
+		return tx
+			.update(tenants)
+			.set({ status, seatsOverSince: null })
+			.where(eq(tenants.id, tenantId))
+			.returning({ id: tenants.id });
 	});
 	if (!row) throw new AppError('tenant_not_found', 'Organisation not found', 404);
 	await authPool()
 		.db.insert(platformAudit)
 		.values({ actorUserId, action: `tenant.${status}`, target: tenantId });
 	bustLicences();
+	if (status === 'active') await checkSeatOverage([{ id: tenantId }]);
 	if (status === 'suspended') await closeStreams('tenant', [tenantId]);
 }
 

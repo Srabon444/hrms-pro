@@ -108,6 +108,31 @@ describe('licence state', () => {
 		expect(run([lic({ host: true }), tenantLic(), neighbour]).state).toBe('active');
 	});
 
+	it('restricts when the clock is more than 72 hours behind the stored clock floor and names the floor', () => {
+		const e = (clockFloor: number, now = NOW) =>
+			evaluate({ docs: [lic()], instanceId: INSTANCE, tenantId: TENANT, rank: 1, now, clockFloor });
+		expect(e(NOW + 2 * DAY).state).toBe('active');
+		const behind = e(NOW + 4 * DAY);
+		expect(behind.reasons).toEqual(['clock']);
+		expect(behind.floor?.toISOString()).toBe(at(4));
+		expect(licenceNotice(behind)).toContain(`earlier than the licence allows (${at(4)})`);
+	});
+
+	it('gives seats over the licence 14 days of grace, then keeps only the notice', () => {
+		const e = (since: number, docs = [lic()]) =>
+			evaluate({ docs, instanceId: INSTANCE, tenantId: TENANT, rank: 1, now: NOW, seatsOverSince: new Date(since) });
+		const fresh = e(NOW - 2 * DAY);
+		expect(fresh).toMatchObject({ state: 'grace', reasons: ['seats'] });
+		expect(fresh.graceUntil?.toISOString()).toBe(at(12));
+		const old = e(NOW - 20 * DAY);
+		expect(old).toMatchObject({ state: 'active', reasons: ['seats'] });
+		expect(licenceNotice(old)).toContain('More people are active than the licence covers');
+		expect(e(NOW - 2 * DAY, [lic({ expires_at: at(-20) })])).toMatchObject({
+			state: 'restricted',
+			reasons: ['expired']
+		});
+	});
+
 	it('uses the highest started version and ignores other instances', () => {
 		const v1 = lic({ version: 1, seats: 10 });
 		const v2 = { ...v1, version: 2, seats: 20 };

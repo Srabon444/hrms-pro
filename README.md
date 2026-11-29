@@ -289,8 +289,8 @@ Vitest · Playwright · Docker.
 - **Licensing.** Signed licences bound to the instance ID, installed from Settings → Licence, the platform page or
   `migrate --licence`; states active, grace and restricted with an owner banner. A restricted organisation is read
   only apart from a reviewed list of security and attendance writes. Seats, the organisation count, licensed
-  features (API, SSO, SCIM, webhooks, platform AI), licensed suites and modules, background jobs, and the updates
-  period of a perpetual licence are enforced. See RUNBOOK "Licence".
+  features (API, SSO, SCIM, webhooks, platform AI), licensed suites and modules, background jobs, a clock floor, and
+  the updates period of a perpetual licence are enforced. See RUNBOOK "Licence".
 - **Tested.** 1,000+ unit, integration and end-to-end tests run against real Postgres, Redis and MinIO; a shared leak
   helper checks that reads stay inside each viewer's scope and tenant.
 

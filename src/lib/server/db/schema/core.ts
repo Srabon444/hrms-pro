@@ -80,6 +80,8 @@ export const instance = pgTable(
 		instanceId: text().notNull(),
 		publicKey: text().notNull(),
 		privateKey: text().notNull(),
+		timeHighWater: tstz(),
+		raisedAt: tstz(),
 		createdAt: createdAt()
 	},
 	(t) => [check('instance_single_ck', sql`${t.id} = 1`)]
