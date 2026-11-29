@@ -9,6 +9,7 @@ How to run, operate and recover the system. For what it does, see the README.
 | app      | SvelteKit server (`node build`)                                   | 3000       |
 | worker   | BullMQ worker: mail, meal bills, file text, webhooks, hourly job  | none       |
 | migrate  | One-shot: database migrations, bucket, system-role sync           | none       |
+| portal   | Licence portal for vendor staff (`APP_ROLE=portal node build`)    | own host   |
 | postgres | Postgres 17, row-level security per tenant                        | 55432      |
 | redis    | Queues, rate limits, session cache, sign-in challenges (AOF on)   | 56379      |
 | minio    | S3-compatible file store (documents, receipts, payslips, resumes) | 59000      |
@@ -162,6 +163,33 @@ licence.
   key hook, and `npm run check:release`, which fails if any test key material is left. `npm run build` refuses to run
   until the hook is removed; tests use `npm run build:e2e`. `TEST_MODE`, the fixture route and `db:seed` work only
   with the test key preload that the dev and test scripts load.
+
+## Licence portal
+
+The licence portal is for vendor staff, not customers. It runs from the same image as a separate deployment with
+`APP_ROLE=portal`, on its own host and its own database. It serves only `/portal/**`, and the app answers 404 there.
+
+- Configuration: `APP_ROLE=portal`, `PORTAL_DATABASE_URL` (a database of its own; the portal needs no Redis, S3 or
+  mail), `PORTAL_ENC_KEYS` (same `kid:base64(32 bytes)` format as `APP_ENC_KEYS`, a separate key), `ORIGIN` and
+  `PORT`. Run `npx tsx src/cli.ts portal-migrate` before the first start and after each upgrade.
+- First admin: `PORTAL_URL=https://portal.example.com npx tsx src/cli.ts portal-staff-add --email you@vendor.com
+  --name "Your Name" --roles admin` prints a setup link. It works once, for 24 hours.
+- Setup: the link asks for a password (at least 10 characters) and a code from an authenticator app, then shows ten
+  recovery codes once. Two-factor sign-in is required for every staff member.
+- Sign in: email and password, then a 6-digit code or a recovery code. A code works once. Five wrong passwords or
+  codes lock the account for 15 minutes; a locked account still answers "Wrong email or password." unless the
+  password is right. One address gets 20 sign-in steps a minute across all accounts. Sessions last 12 hours.
+- Roles: `issuer` issues trials, subscriptions and sandboxes; `approver` is the second person for perpetual, offline
+  and large licences; `admin` manages staff and reads the audit log. Licence issuing arrives in the next release.
+- Staff (admins): add staff with roles and send them the setup link yourself; "Reset access" clears the password,
+  authenticator and sessions and gives a new setup link; "Disable" ends their sessions and voids an unused setup
+  link. You cannot disable yourself, and one active admin always stays. An admin can reset anyone, so the second
+  person for licences is only as independent as the admins: keep admins few and read the audit log.
+- Audit: every staff change, setup, sign-in and lockout writes an append-only audit row. Each row holds the hash of
+  the one before and an HMAC made with `PORTAL_ENC_KEYS`, which never sits in the database, so an edit made
+  directly in the database breaks the chain even when the hashes are recomputed. "Check the audit chain" on the
+  audit page and `npx tsx src/cli.ts portal-audit-verify` (exit code 1 when broken) check it. Updates, deletes and
+  truncates are refused. Keep retired keys in `PORTAL_ENC_KEYS`, or old rows no longer verify.
 
 ## Company sign-in (SSO)
 
