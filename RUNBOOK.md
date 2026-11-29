@@ -333,6 +333,25 @@ Limits: 30 messages a minute, 10 new conversations and 10 reports an hour per pe
 most 500 people. When ex-employee access expires, the same run removes the person from every conversation, clears
 their authorship (shown as "Former employee") and strips them from mentions.
 
+Threads are one level deep (`chat_messages.parent_id`); a reply needs a live parent in the same conversation that the
+person can see, and the parent's author is notified unless mentioned. Reactions (`chat_reactions`, excluded from the
+audit log) toggle one of 8 fixed emoji, 60 a minute per person. Authors edit for 15 minutes; the first text is kept in
+`original_body`. Removing sets `deleted_at` and `deleted_by_user_id` and keeps the text for export; a removal by
+someone other than the author writes `chat.remove`. Channel admins (not in direct messages) and `chat.moderate` holders
+remove messages in channels they can read. Reports live in `chat_reports` (one per person and message, audited); the
+queue at Chat, Reports shows the first 500 characters of each reported message and its conversation name, never the
+rest of a direct message or private channel. Removing or dismissing resolves every open report on that message
+(`chat.dismiss` for dismissals), and an author removing their own message resolves them too.
+
+Compliance export (Chat, Compliance export) needs `chat.export` with scope all, which is restricted and held only by
+the owner role by default; grant it to a second person through a custom role so requests can be approved. A request
+holds a reason (10 to 500 characters), 1 to 50 people (any membership status) and a period of up to 366 days in the
+organisation's time zone; 5 requests an hour per person. Another holder approves or rejects it within 7 days; nobody
+can approve their own. Only the requester downloads the CSV, for 7 days after approval: every message the people
+wrote in the period in any conversation, with the channel, reply parent, edit and removal times, the current text and
+the first text, at most 50,000 rows. Requests and decisions are audited rows in `chat_exports`, and each download
+writes `chat.export` with the row count. Messages whose author was cleared by the ex-employee run are not exported.
+
 Live updates use Server-Sent Events at `GET /t/<slug>/chat/stream`. An event carries only the channel id and the message
 time (as the event id); the page then reloads its data through the normal permission checks. Streams hold no database
 connection: each app process keeps one Redis subscriber on the `<REDIS_PREFIX>:live` channel and fans events out to its
