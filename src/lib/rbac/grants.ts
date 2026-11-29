@@ -17,10 +17,10 @@ export const covers = (held: readonly Scope[] | undefined, scope: Scope): boolea
 		held.includes(scope) ||
 		(scope === 'own' && (held.includes('team') || held.includes('department'))));
 
-export type Grantor = { grants: GrantMap; isOwner: boolean };
+export type Grantor = { grants: GrantMap; held?: GrantMap; isOwner: boolean };
 
 export const canGrant = (actor: Grantor, permission: Permission, scope: Scope): boolean =>
-	(!isRestricted(permission) || actor.isOwner) && covers(actor.grants[permission], scope);
+	(!isRestricted(permission) || actor.isOwner) && covers((actor.held ?? actor.grants)[permission], scope);
 
 export const holdsRestricted = (grants: GrantMap): boolean =>
 	(Object.keys(grants) as Permission[]).some((p) => isRestricted(p));

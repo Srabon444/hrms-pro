@@ -1,6 +1,8 @@
 import { sign, verify, type KeyObject } from 'node:crypto';
 import { and, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import type { Permission } from '../rbac/permissions';
+import { SUITES, suiteAllows, suiteOfPath } from '../rbac/suites';
 import { RELEASED_ON } from '../version';
 import { authPool, ownerPool } from './db';
 import { pgCode } from './db/errors';
@@ -73,6 +75,7 @@ export type Entitlement = {
 	cause: Licence | null;
 	graceUntil: Date | null;
 	host: boolean;
+	lapsedSuites: string[];
 };
 
 const invalid = (message: string) => new AppError('invalid_licence', message, 400);
@@ -162,6 +165,12 @@ function instanceWindow(docs: Licence[], now: number): { inst: Licence | null; b
 	return { inst, base: windowOf(inst, now) };
 }
 
+const lapsedOf = (chain: Licence[], licence: Licence | null): string[] => {
+	if (!licence || licence.suites === '*') return [];
+	const had = new Set(chain.flatMap((l) => (l.suites === '*' ? [...SUITES] : l.suites)));
+	return [...had].filter((s) => !licence.suites.includes(s));
+};
+
 export function evaluate(input: {
 	docs: Licence[];
 	instanceId: string;
@@ -169,13 +178,25 @@ export function evaluate(input: {
 	rank: number | null;
 	now: number;
 }): Entitlement {
+	const e = judge(input);
+	const docs = input.docs.filter((l) => l.instance_id === input.instanceId && l.id === e.licence?.id);
+	return { ...e, lapsedSuites: lapsedOf(docs, e.licence) };
+}
+
+function judge(input: {
+	docs: Licence[];
+	instanceId: string;
+	tenantId: string;
+	rank: number | null;
+	now: number;
+}): Omit<Entitlement, 'lapsedSuites'> {
 	const { instanceId, tenantId, now } = input;
 	const docs = input.docs.filter(
 		(l) => l.instance_id === instanceId && (l.scope === 'instance' || l.tenant_id === tenantId)
 	);
 	const { inst, base } = instanceWindow(docs, now);
 	const host = inst?.host ?? false;
-	const none = (reason: string, licence: Licence | null = null): Entitlement => ({
+	const none = (reason: string, licence: Licence | null = null): Omit<Entitlement, 'lapsedSuites'> => ({
 		state: 'restricted',
 		reasons: [reason],
 		licence,
@@ -281,8 +302,40 @@ export async function assertWritable(tenantId: string): Promise<void> {
 
 export type Feature = (typeof FEATURES)[number];
 
+type Granted = {
+	features: readonly string[] | null;
+	modules: readonly string[] | '*';
+	suites: readonly string[] | '*';
+	lapsed: readonly string[];
+};
+const UNLICENSED: Granted = { features: null, modules: '*', suites: '*', lapsed: [] };
+const UNVERIFIED: Granted = { features: [], modules: [], suites: [], lapsed: [] };
+
+async function granted(tenantId: string): Promise<Granted> {
+	const e = await entitlement(tenantId).catch((err) => (err instanceof AppError ? null : Promise.reject(err)));
+	if (!e) return UNVERIFIED;
+	if (!e.licence) return UNLICENSED;
+	return { ...e.licence, lapsed: e.lapsedSuites };
+}
+
 export const hasFeature = async (tenantId: string, feature: Feature): Promise<boolean> =>
-	(await entitlement(tenantId)).licence?.features.includes(feature) ?? true;
+	(await granted(tenantId)).features?.includes(feature) ?? true;
+
+export async function grantFilter(tenantId: string): Promise<(p: Permission) => boolean> {
+	const g = await granted(tenantId);
+	return suiteAllows(g.suites, g.lapsed);
+}
+
+export const licensedModules = async (tenantId: string): Promise<readonly string[] | '*'> =>
+	(await granted(tenantId)).modules;
+
+export async function pathsOpen(tenantId: string, reading: boolean): Promise<(path: string) => boolean> {
+	const g = await granted(tenantId);
+	return (path) => {
+		const s = suiteOfPath(path);
+		return !s || g.suites === '*' || g.suites.includes(s) || (reading && g.lapsed.includes(s));
+	};
+}
 
 export async function assertSeats(tx: Tx, tenantId: string, adding: number): Promise<void> {
 	const e = await entitlement(tenantId);

@@ -6,7 +6,7 @@ import { validateSession } from '#lib/server/auth/session.ts';
 import { withTestNow } from '#lib/server/clock.ts';
 import { config } from '#lib/server/config.ts';
 import { licenceBlocks, licenceRefusal } from '#lib/server/licence-gate.ts';
-import { hasFeature } from '#lib/server/licence.ts';
+import { hasFeature, pathsOpen } from '#lib/server/licence.ts';
 import { log } from '#lib/server/log.ts';
 import { httpDuration } from '#lib/server/metrics.ts';
 import { loadAccess } from '#lib/server/rbac/access.ts';
@@ -81,6 +81,8 @@ const route: Handle = async ({ event, resolve }) => {
 				holdsRestricted(event.locals.access.grants)
 			)
 				redirect(303, '/account/security?required=1');
+			const rest = event.url.pathname.slice(`/t/${slug}/`.length);
+			if (!(await pathsOpen(access.tenant.id, SAFE_METHODS.has(event.request.method)))(rest)) error(404, 'Not found');
 			if (event.cookies.get(LAST_TENANT_COOKIE) !== slug) setLastTenant(event.cookies, event.url, slug);
 			if (!SAFE_METHODS.has(event.request.method) && (await licenceBlocks(access.tenant.id, event.route.id, event.url)))
 				return licenceRefusal(event);

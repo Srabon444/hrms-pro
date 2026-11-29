@@ -352,7 +352,7 @@ export async function apiRequest(request: Request, path: string, ip: string): Pr
 	try {
 		await touch(ctx, found.id);
 		return await withTenant(ctx, async (tx) => {
-			const creator = await readAccess(tx, {
+			const creator = await readAccess(tx, holder.tenantId, {
 				id: holder.membershipId,
 				status: 'active',
 				employeeId: holder.employeeId

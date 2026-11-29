@@ -133,6 +133,16 @@ licence.
   as above, and features are not switched off on top of that.
 - Upgrades: `migrate` refuses to run a build released after a perpetual licence's updates date ("This version is
   newer than your licence covers."). Keep the previous image, or pass the renewal with `migrate --licence`.
+- Suites: payroll (with salary, compensation and loans), recruitment, performance, projects (with timesheets and
+  work plans), expenses, assets, helpdesk, travel, meals and learning (with skills). A role keeps its grants, but a
+  permission of a suite the licence leaves out is ignored: its menus go away and its pages, self-service ones like
+  payslips included, answer 404. Owners can still hand out roles that carry such grants. Everything else is core and
+  always licensed. When a renewal (a newer version of the same licence) drops a suite, its pages, reads and reports
+  keep working so old records stay reachable; changes stop.
+- If the installation identity does not match its key, the app fails closed: only core permissions work and every
+  suite, module and feature is off until the identity is restored.
+- Modules: a module the licence leaves out is off whatever Settings → Modules says, and shows "Not in your plan"
+  there. Its stored choice is kept, so it comes back as it was when the licence includes it again.
 - Background jobs are not checked against the licence yet; that follows in the next licensing release.
 - The supported production build is the Docker image. Its build runs `npm run release:prepare`, which removes the test
   key hook, and `npm run check:release`, which fails if any test key material is left. `npm run build` refuses to run
