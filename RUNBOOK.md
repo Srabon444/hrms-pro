@@ -113,6 +113,13 @@ licence.
   The lease lasts the licence's lease days; after that the organisation is in grace for the grace days, then
   restricted. Settings → Licence shows the last contact and the lease end. A lost answer can be retried with the
   same code from the same server; another server cannot use it.
+- Heartbeat: the worker's hourly lifecycle job calls the portal for each online licence, renews the lease, installs a
+  newer approved version it carries, and stores signing key IDs the vendor revoked (never the key that signed that
+  lease). A failed call keeps the current lease and retries with the same request ID. Settings → Licence warns when
+  there was no contact for over two days. A revoked licence comes back as a revoked lease and the server restricts.
+- Copied server (a restored backup or a cloned VM sending a spent token): that copy gets a 7-day "another server is
+  using this licence" lease that is never renewed, and the portal page shows "Clone suspected until …". If the
+  original stays silent for 48 hours, the copy takes over. A second copy within 30 days is refused: ask the vendor.
 - States: `active`; `grace` after expiry, for the licence's grace days (14 by default); `restricted` after that, or
   when the licence is missing, for another server, not started, past its updates period, beyond its organisation
   count, or when the server clock is more than 72 hours before the clock floor (fix NTP).
@@ -219,6 +226,11 @@ The licence portal is for vendor staff, not customers. It runs from the same ima
   signed, not revoked) and the install, then signs a lease (sequence numbers rise per licence) and returns it with
   the latest licence version. A newer activation replaces the older one. One address gets 10 attempts a minute.
   Each code and activation is audited, and the page lists codes as not used yet, active, replaced or expired.
+- Heartbeat: `POST /portal/api/v1/heartbeat` (signed like activation, 120 a minute per address) trades the install's
+  one-use token for a new lease and token; a repeated request ID gets the same answer. A spent token from the same
+  install marks a clone (`licence.clone_suspected`, audited); promotion is audited as `licence.clone_promoted`.
+  Activation rows show last seen and seats. `PORTAL_REVOKED_KIDS=p0,e0` lists retired signing key IDs (up to 16)
+  that every lease carries; installs stop trusting them.
 - Staff (admins): add staff with roles and send them the setup link yourself; "Reset access" clears the password,
   authenticator and sessions and gives a new setup link; "Disable" ends their sessions and voids an unused setup
   link. You cannot disable yourself, and one active admin always stays. An admin can reset anyone, so the second
