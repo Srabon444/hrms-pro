@@ -8,6 +8,7 @@ import { now } from '../clock';
 import { zoneFormat } from '../dates';
 import { employees, kioskDevices, workSites } from '../db/schema';
 import { AppError } from '../errors';
+import { assertWritable } from '../licence';
 import { actionError } from '../http/forms';
 import {
 	KIOSK_COOKIE,
@@ -59,6 +60,7 @@ export async function pairKiosk(rawCode: string, ip: string): Promise<string> {
 	const found = await lookupToken('kiosk_pair', hash);
 	const tenant = found && (await activeTenant(found.tenantId));
 	if (!found || !tenant) throw await refuse();
+	await assertWritable(found.tenantId);
 	const token = randomToken();
 	const paired = await withTenant(systemCtx(found.tenantId), async (tx) => {
 		if (!(await modulesOn(tx)).has('kiosk')) return false;

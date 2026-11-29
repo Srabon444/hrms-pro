@@ -15,6 +15,7 @@ import { authPool } from './db';
 import { pgCode, UNIQUE_VIOLATION } from './db/errors';
 import { memberships, ssoConnections, ssoDomains, SSO_PROVIDERS, tenants, userIdentities, users } from './db/schema';
 import { AppError } from './errors';
+import { assertWritable, LICENCE_BLOCKED } from './licence';
 import { lookupToken } from './public/tokens';
 import { can, userCtx, type requireMember } from './rbac/access';
 import { redisReady, rkey } from './redis';
@@ -45,7 +46,8 @@ export const SSO_MESSAGES: Record<string, string> = {
 	no_access: 'You do not have access to this organisation.',
 	unavailable: 'Company sign-in is unavailable right now. Try again in a minute.',
 	invitation_invalid: 'This invitation is invalid, already used or expired.',
-	invitation_email_mismatch: 'This invitation was sent to a different email address.'
+	invitation_email_mismatch: 'This invitation was sent to a different email address.',
+	licence_restricted: LICENCE_BLOCKED
 };
 
 export const ssoMessage = (code: string | null) =>
@@ -516,6 +518,7 @@ export async function finishSso(
 		if (!inv || inv.tenantSlug !== slug) throw fail('invitation_invalid', 410);
 		if (inv.email.toLowerCase() !== claims.email) throw fail('invitation_email_mismatch', 403);
 		if (await findUserByEmail(claims.email)) throw fail('sso_taken', 409);
+		await assertWritable(p.tenantId);
 		const [created] = await authPool()
 			.db.insert(users)
 			.values({ email: claims.email, name: claims.name, passwordHash: SSO_PASSWORD_SENTINEL })

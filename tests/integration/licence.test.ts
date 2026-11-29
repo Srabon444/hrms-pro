@@ -3,14 +3,22 @@ import { promisify } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
 import { appPool, authPool, closePools, ownerPool } from '../../src/lib/server/db';
 import { instanceKey } from '../../src/lib/server/instance';
-import { bustLicences, entitlement, entitlements, installLicence } from '../../src/lib/server/licence';
+import {
+	assertWritable,
+	bustLicences,
+	entitlement,
+	entitlements,
+	installLicence,
+	LICENCE_BLOCKED
+} from '../../src/lib/server/licence';
+import { licenceBlocks, licenceRefusal } from '../../src/lib/server/licence-gate';
 import { addMember, seedTenant, setTenantStatus } from '../../src/lib/server/platform/tenants';
 import { loadAccess } from '../../src/lib/server/rbac/access';
 import { systemCtx, withTenant } from '../../src/lib/server/tenancy';
 import { actions as platformActions, load as platformLoad } from '../../src/routes/platform/+page.server';
 import { actions, load } from '../../src/routes/t/[slug]/settings/licence/+page.server';
 import { load as layoutLoad } from '../../src/routes/t/[slug]/+layout.server';
-import { installTestLicence, signTest, testLicence } from '../licence';
+import { installTestLicence, signTest, testLicence, whileRestricted } from '../licence';
 import { createTenant, createUser, TEST_LOCALE } from './helpers';
 
 const exec = promisify(execFile);
@@ -232,8 +240,12 @@ describe('licence banner', () => {
 		const owner = await member(t, ['owner']);
 		const staff = await member(t, ['employee']);
 		const banner = async (locals: unknown) =>
-			((await (layoutLoad as (e: unknown) => Promise<unknown>)({ locals })) as { licence: unknown }).licence;
-		expect(await banner(owner)).toEqual({ notice: null, sandbox: false });
+			(
+				(await (layoutLoad as (e: unknown) => Promise<unknown>)({ locals, url: new URL('http://x/t/s') })) as {
+					licence: unknown;
+				}
+			).licence;
+		expect(await banner(owner)).toEqual({ notice: null, sandbox: false, refused: null });
 		const DAY = 86_400_000;
 		const ago = (d: number) => new Date(Date.now() - d * DAY).toISOString();
 		await sql()`update licences set removed_at = now() where removed_at is null`;
@@ -243,12 +255,61 @@ describe('licence banner', () => {
 		);
 		expect(await banner(owner)).toEqual({
 			notice: expect.stringMatching(/^The licence expired on .+\. Changes stop on .+\.$/),
-			sandbox: false
+			sandbox: false,
+			refused: null
 		});
-		expect(await banner(staff)).toEqual({ notice: null, sandbox: false });
+		expect(await banner(staff)).toEqual({ notice: null, sandbox: false, refused: null });
 		await installLicence(signTest(testLicence(instanceId, { kind: 'sandbox' })), null);
-		expect(await banner(staff)).toEqual({ notice: null, sandbox: true });
+		expect(await banner(staff)).toEqual({ notice: null, sandbox: true, refused: null });
 		await installTestLicence();
+	});
+});
+
+describe('restricted writes', () => {
+	it('refuses tenant writes except reviewed ones and tells forms, enhanced forms and fetches in their own way', async () => {
+		const t = await seeded('ro');
+		const url = (path: string) => new URL(`http://x/t/${t.slug}/${path}`);
+		const blocks = (route: string, path: string) => licenceBlocks(t.id, `/t/[slug]/${route}`, url(path));
+		expect(await blocks('leave', 'leave?/apply')).toBe(false);
+		await whileRestricted(async () => {
+			expect(await entitlement(t.id)).toMatchObject({ state: 'restricted' });
+			expect(await blocks('leave', 'leave?/apply')).toBe(true);
+			expect(await blocks('notifications', 'notifications?/readAll')).toBe(false);
+			expect(await blocks('notifications', 'notifications?/remove&/readAll')).toBe(true);
+			expect(await blocks('settings/licence', 'settings/licence')).toBe(false);
+			expect(await blocks('settings/licence', 'settings/licence?/other')).toBe(true);
+			expect(await licenceBlocks(t.id, null, url('nowhere'))).toBe(true);
+			await expect(assertWritable(t.id)).rejects.toMatchObject({ status: 402, message: LICENCE_BLOCKED });
+
+			const event = (headers: Record<string, string>) => ({
+				request: new Request(url('leave?/apply'), { method: 'POST', headers }),
+				url: url('leave?/apply')
+			});
+			const enhanced = licenceRefusal(event({ 'x-sveltekit-action': 'true', accept: 'application/json' }) as never);
+			const body = await enhanced.json();
+			expect([enhanced.status, body.type, body.status, JSON.parse(body.data)]).toEqual([
+				402,
+				'failure',
+				402,
+				[{ message: 1 }, LICENCE_BLOCKED]
+			]);
+			const fetched = licenceRefusal(event({ accept: '*/*' }) as never);
+			expect([fetched.status, await fetched.json()]).toEqual([402, { message: LICENCE_BLOCKED }]);
+			expect(() => licenceRefusal(event({ accept: 'text/html' }) as never)).toThrow(
+				expect.objectContaining({ status: 303, location: `/t/${t.slug}/leave?licence=refused` })
+			);
+			const owner = await member(t, ['owner']);
+			const refused = async (path: string) =>
+				(
+					await (layoutLoad as (e: unknown) => Promise<{ licence: { refused: string | null } }>)({
+						locals: owner,
+						url: url(path)
+					})
+				).licence.refused;
+			expect(await refused('leave?licence=refused')).toBe(LICENCE_BLOCKED);
+			expect(await refused('leave')).toBeNull();
+		});
+		expect(await assertWritable(t.id)).toBeUndefined();
 	});
 });
 

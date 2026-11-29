@@ -22,6 +22,7 @@ import {
 	type SignTenant
 } from '../esign';
 import { AppError } from '../errors';
+import { assertWritable } from '../licence';
 import { actionError, field } from '../http/forms';
 import type { Mail } from '../mail';
 import { modulesOn } from '../modules';
@@ -57,8 +58,14 @@ async function gate(token: string, ip: string): Promise<Omit<Gate, 'ctx'>> {
 	return { tenant: { id: found.tenantId, name: t.name, slug: t.slug }, signerId: found.id };
 }
 
-async function inSigning<T>(token: string, ip: string, fn: (tx: Tx, g: Gate) => Promise<T>): Promise<T> {
+async function inSigning<T>(
+	token: string,
+	ip: string,
+	fn: (tx: Tx, g: Gate) => Promise<T>,
+	writes = false
+): Promise<T> {
 	const g = await gate(token, ip);
+	if (writes) await assertWritable(g.tenant.id);
 	const ctx: TenantCtx = { tenantId: g.tenant.id, actor: 'signature' };
 	return withTenant(ctx, async (tx) => {
 		if (!(await modulesOn(tx)).has('esign')) throw notFound();
@@ -138,20 +145,25 @@ export const signDocument = (token: string, ip: string) =>
 const maskEmail = (email: string) => email.replace(/^(.)[^@]*(@.*)$/, '$1***$2');
 
 export async function sendCode(token: string, ip: string): Promise<string> {
-	const out = await inSigning(token, ip, async (tx, g) => {
-		const { r, s, state } = await pair(tx, g.signerId);
-		requireReady(state);
-		const { code, set } = issueCode(s);
-		await tx.update(signatureSigners).set(set).where(eq(signatureSigners.id, s.id));
-		await auditEvent(tx, g.ctx, 'signature_signers', s.id, 'code_sent', { requestId: r.id });
-		const mail: Mail = {
-			to: s.email,
-			subject: `Your signing code for ${r.title}`,
-			tenantId: g.tenant.id,
-			text: `Your code is ${code}. It works for ${ESIGN.otpMinutes} minutes.\n\nIf you did not ask to sign "${r.title}", ignore this email.`
-		};
-		return { mail, to: maskEmail(s.email) };
-	});
+	const out = await inSigning(
+		token,
+		ip,
+		async (tx, g) => {
+			const { r, s, state } = await pair(tx, g.signerId);
+			requireReady(state);
+			const { code, set } = issueCode(s);
+			await tx.update(signatureSigners).set(set).where(eq(signatureSigners.id, s.id));
+			await auditEvent(tx, g.ctx, 'signature_signers', s.id, 'code_sent', { requestId: r.id });
+			const mail: Mail = {
+				to: s.email,
+				subject: `Your signing code for ${r.title}`,
+				tenantId: g.tenant.id,
+				text: `Your code is ${code}. It works for ${ESIGN.otpMinutes} minutes.\n\nIf you did not ask to sign "${r.title}", ignore this email.`
+			};
+			return { mail, to: maskEmail(s.email) };
+		},
+		true
+	);
 	await sendAll([out.mail]);
 	return out.to;
 }
@@ -172,22 +184,27 @@ async function withCode(
 	code: string,
 	then: (tx: Tx, g: Gate, p: Awaited<ReturnType<typeof pair>>) => Promise<Mail[]>
 ) {
-	const out = await inSigning<Outcome>(token, ip, async (tx, g) => {
-		const p = await pair(tx, g.signerId);
-		requireReady(p.state);
-		if (!p.s.otpHash) throw new AppError('no_code', 'Email yourself a code first.', 400);
-		const verdict = codeVerdict(p.s, code);
-		const attempts = p.s.otpAttempts + 1;
-		await tx.update(signatureSigners).set({ otpAttempts: attempts }).where(eq(signatureSigners.id, p.s.id));
-		if (!verdict.ok) {
-			await auditEvent(tx, g.ctx, 'signature_signers', p.s.id, 'code_failed', {
-				requestId: p.r.id,
-				attempts: String(attempts)
-			});
-			return verdict;
-		}
-		return { ok: true, mails: await then(tx, g, { ...p, s: { ...p.s, otpAttempts: attempts } }) };
-	});
+	const out = await inSigning<Outcome>(
+		token,
+		ip,
+		async (tx, g) => {
+			const p = await pair(tx, g.signerId);
+			requireReady(p.state);
+			if (!p.s.otpHash) throw new AppError('no_code', 'Email yourself a code first.', 400);
+			const verdict = codeVerdict(p.s, code);
+			const attempts = p.s.otpAttempts + 1;
+			await tx.update(signatureSigners).set({ otpAttempts: attempts }).where(eq(signatureSigners.id, p.s.id));
+			if (!verdict.ok) {
+				await auditEvent(tx, g.ctx, 'signature_signers', p.s.id, 'code_failed', {
+					requestId: p.r.id,
+					attempts: String(attempts)
+				});
+				return verdict;
+			}
+			return { ok: true, mails: await then(tx, g, { ...p, s: { ...p.s, otpAttempts: attempts } }) };
+		},
+		true
+	);
 	if (!out.ok) throw new AppError('wrong_code', out.message, 400);
 	await sendAll(out.mails);
 }

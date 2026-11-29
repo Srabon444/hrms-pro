@@ -16,6 +16,7 @@ import {
 	tenants
 } from '../db/schema';
 import { AppError } from '../errors';
+import { assertWritable } from '../licence';
 import { queueFileText } from '../file-text';
 import { actionError, field } from '../http/forms';
 import { log } from '../log';
@@ -148,6 +149,7 @@ export async function applyPublic(
 ): Promise<void> {
 	const t = await careersTenant(slug);
 	if (!t) throw notFound();
+	await assertWritable(t.id);
 	const ctx = systemCtx(t.id);
 	const opening = await withTenant(ctx, async (tx) => {
 		if (!(await modulesOn(tx)).has('careers')) throw notFound();

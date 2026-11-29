@@ -6,6 +6,7 @@ import { emailSchema } from '../auth/users';
 import { now } from '../clock';
 import { employees, invitations, membershipRoles, memberships, rolePermissions, roles } from '../db/schema';
 import { AppError } from '../errors';
+import { assertWritable } from '../licence';
 import { createInvitation, invitationMail } from '../invitations';
 import { closeStreams } from '../live-bus';
 import { sendMail, type Mail } from '../mail';
@@ -243,6 +244,7 @@ export async function setMemberStatus(
 	membershipId: string,
 	status: 'active' | 'disabled'
 ): Promise<void> {
+	if (status === 'active') await assertWritable(actor.ctx.tenantId);
 	await withTenant(actor.ctx, async (tx) => {
 		const ownerRoleId = await lockOwnerRole(tx);
 		const target = await loadTarget(tx, actor, membershipId);

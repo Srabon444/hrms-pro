@@ -116,6 +116,11 @@
 				<a href={`${root}/settings/licence`} class="font-medium underline">Open licence settings</a>
 			</p>
 		{/if}
+		{#if data.licence.refused}
+			<p role="alert" class="bg-red-50 px-4 py-2 text-sm text-red-800 sm:px-6" data-testid="licence-refused">
+				{data.licence.refused}
+			</p>
+		{/if}
 		<main class="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">{@render children()}</main>
 	</div>
 </div>

@@ -36,6 +36,7 @@ import { closeQueues } from '../../src/lib/server/queue';
 import { closeRedis, redisReady, rkey } from '../../src/lib/server/redis';
 import { getObject } from '../../src/lib/server/storage';
 import { systemCtx, withTenant, type TenantCtx } from '../../src/lib/server/tenancy';
+import { whileRestricted } from '../licence';
 import { createTenant, createUser, TEST_LOCALE } from './helpers';
 
 type Member = ReturnType<typeof requireMember>;
@@ -386,6 +387,24 @@ describe('completion', () => {
 		expect(await code(at(NOW, () => signDocument(token, IP)))).toBe('not_found');
 		await reauth('boss');
 		expect(await code(at(NOW, () => declineInternal(who.boss, { requestId: id })))).toBe('closed');
+	});
+
+	it('on a restricted licence shows the request but refuses codes, signing and declining', async () => {
+		const id = await draft('Restricted one');
+		await addSigner(who.hr, { requestId: id, name: 'Late Signer', email: 'late@example.com' });
+		await at(NOW, () => sendRequest(who.hr, { requestId: id }));
+		const [out] = await signers(id);
+		const token = await linkFor(out.id);
+		await knownCode(out.id);
+		await whileRestricted(async () => {
+			expect((await at(NOW, () => signView(token, IP))).state).toBe('ready');
+			expect(await code(at(NOW, () => sendCode(token, IP)))).toBe('licence_restricted');
+			expect(await code(signOut(token, { code: '123456' }))).toBe('licence_restricted');
+			const no = formOf({ code: '123456', reason: 'Later' });
+			expect(await code(at(NOW, () => declineExternal(token, IP, no)))).toBe('licence_restricted');
+		});
+		await signOut(token, { code: '123456' });
+		expect((await at(NOW, () => signView(token, IP))).state).toBe('signed');
 	});
 
 	it('resends an invite with a new link and closes a signed signer link once cancelled', async () => {
