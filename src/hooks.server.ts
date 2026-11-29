@@ -5,6 +5,7 @@ import { LAST_TENANT_COOKIE, SESSION_COOKIE, setLastTenant } from '#lib/server/a
 import { validateSession } from '#lib/server/auth/session.ts';
 import { withTestNow } from '#lib/server/clock.ts';
 import { config } from '#lib/server/config.ts';
+import { licenceBlocks, licenceRefusal } from '#lib/server/licence-gate.ts';
 import { log } from '#lib/server/log.ts';
 import { httpDuration } from '#lib/server/metrics.ts';
 import { loadAccess } from '#lib/server/rbac/access.ts';
@@ -79,6 +80,8 @@ const route: Handle = async ({ event, resolve }) => {
 			)
 				redirect(303, '/account/security?required=1');
 			if (event.cookies.get(LAST_TENANT_COOKIE) !== slug) setLastTenant(event.cookies, event.url, slug);
+			if (!SAFE_METHODS.has(event.request.method) && (await licenceBlocks(access.tenant.id, event.route.id, event.url)))
+				return licenceRefusal(event);
 		}
 	}
 	return resolve(event);

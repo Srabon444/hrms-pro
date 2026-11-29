@@ -262,6 +262,13 @@ export function entitlement(tenantId: string): Promise<Entitlement> {
 	return value;
 }
 
+export const LICENCE_BLOCKED = 'Your licence does not allow changes. Ask the owner to renew it.';
+
+export async function assertWritable(tenantId: string): Promise<void> {
+	if ((await entitlement(tenantId)).state === 'restricted')
+		throw new AppError('licence_restricted', LICENCE_BLOCKED, 402);
+}
+
 export async function installLicence(raw: string, actorUserId: string | null, opts: { scope?: Licence['scope'] } = {}) {
 	const l = readLicence(raw);
 	const doc = raw.trim();

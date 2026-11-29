@@ -8,7 +8,15 @@ export default defineConfig({
 	retries: process.env.CI ? 1 : 0,
 	reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
 	use: { baseURL: E2E_URL, trace: 'retain-on-failure' },
-	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+	projects: [
+		{ name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: /licence-restricted\.spec\.ts/ },
+		{
+			name: 'licence-restricted',
+			use: { ...devices['Desktop Chrome'] },
+			testMatch: /licence-restricted\.spec\.ts/,
+			dependencies: ['chromium']
+		}
+	],
 	webServer: [
 		{
 			command: 'npm run build:e2e && node --import ./tests/licence-test-preload.mjs build',

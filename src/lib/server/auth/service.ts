@@ -5,6 +5,7 @@ import { config } from '../config';
 import { authPool } from '../db';
 import { invitations, passwordResets, tenants, users } from '../db/schema';
 import { AppError } from '../errors';
+import { assertWritable } from '../licence';
 import { sendMail } from '../mail';
 import { hit } from '../ratelimit';
 import { redisReady, rkey } from '../redis';
@@ -389,6 +390,8 @@ export async function loadInvitation(token: string): Promise<InvitationView | nu
 }
 
 export async function acceptInvitation(token: string, userId: string): Promise<void> {
+	const inv = await loadInvitation(token);
+	if (inv) await assertWritable(inv.tenantId);
 	try {
 		await authPool().sql`select auth_accept_invitation(${sha256(token)}, ${userId})`;
 	} catch (err) {
@@ -409,6 +412,7 @@ export async function registerFromInvitation(
 	const inv = await loadInvitation(token);
 	if (!inv) throw new AppError('invitation_invalid', 'This invitation is invalid or has expired', 410);
 	if (inv.userExists) throw new AppError('email_taken', 'You already have an account; sign in to accept', 409);
+	await assertWritable(inv.tenantId);
 	const userId = await createUser({ email: inv.email, name: input.name, password: input.password });
 	await acceptInvitation(token, userId).catch(async (err) => {
 		await authPool().db.delete(users).where(eq(users.id, userId));

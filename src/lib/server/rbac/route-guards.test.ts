@@ -1,6 +1,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MODULE_IDS, MODULES } from '../../modules';
+import { RESTRICTED_WRITES } from '../licence-gate';
 
 const files = globSync('src/routes/t/**/{+page.server.ts,+layout.server.ts,+server.ts}');
 const guard = /\brequire(Perm|Member|Module)\(/g;
@@ -98,5 +99,52 @@ describe('routes outside tenants and the sign-in pages are allowlisted', () => {
 		expect(body).toMatch(/\boverLimit\(/);
 		expect(body).toMatch(/\.has\('careers'\)/);
 		expect(body).toMatch(/status !== 'active'/);
+	});
+});
+
+describe('restricted licences keep only reviewed writes', () => {
+	it.each(Object.entries(RESTRICTED_WRITES))('%s allows %j', (route, names) => {
+		const src = readFileSync(`src/routes${route}/+page.server.ts`, 'utf8');
+		for (const name of names) expect(src).toMatch(new RegExp(`^\\t${name}: async\\b`, 'm'));
+	});
+
+	const GUARDED: Record<string, [string, number]> = {
+		'src/routes/api/scim/v2/[...path]/+server.ts': ['src/lib/server/public/scim.ts', 2],
+		'src/routes/kiosk/pair/+page.server.ts': ['src/lib/server/public/kiosk.ts', 1],
+		'src/routes/sign/[token]/+page.server.ts': ['src/lib/server/public/esign.ts', 1],
+		'src/routes/careers/[tenant]/[job]/+page.server.ts': ['src/lib/server/public/careers.ts', 1],
+		'src/routes/(public)/invite/[token]/+page.server.ts': ['src/lib/server/auth/service.ts', 2]
+	};
+	const ALLOWED = [
+		'src/routes/(public)/forgot-password/+page.server.ts',
+		'src/routes/(public)/login/+page.server.ts',
+		'src/routes/(public)/login/sso/+page.server.ts',
+		'src/routes/(public)/login/verify/+page.server.ts',
+		'src/routes/(public)/reset-password/[token]/+page.server.ts',
+		'src/routes/account/security/+page.server.ts',
+		'src/routes/api/test/fixture/+server.ts',
+		'src/routes/api/v1/[...path]/+server.ts',
+		'src/routes/kiosk/+page.server.ts',
+		'src/routes/logout/+page.server.ts',
+		'src/routes/platform/+page.server.ts'
+	];
+	const writes = globSync('src/routes/**/{+page.server.ts,+server.ts}').filter(
+		(f) =>
+			!f.startsWith('src/routes/t/') &&
+			/export\s+(?:(?:const|let|async\s+function|function)\s+(?:actions|POST|PUT|PATCH|DELETE|fallback)\b|\{[^}]*\b(?:actions|POST|PUT|PATCH|DELETE|fallback)\b)/.test(
+				readFileSync(f, 'utf8')
+			)
+	);
+
+	it('lists every write outside tenant routes', () => {
+		expect(writes.sort()).toEqual([...Object.keys(GUARDED), ...ALLOWED].sort());
+	});
+
+	it.each(Object.entries(GUARDED))('%s checks the licence in %j', (_route, [handler, calls]) => {
+		expect(readFileSync(handler, 'utf8').match(/\bassertWritable\(/g)?.length ?? 0).toBe(calls);
+	});
+
+	it('checks the licence before company sign-in creates an invited account', () => {
+		expect(readFileSync('src/lib/server/sso.ts', 'utf8').match(/\bassertWritable\(/g)).toHaveLength(1);
 	});
 });

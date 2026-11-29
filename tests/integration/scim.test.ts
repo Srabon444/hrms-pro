@@ -21,6 +21,7 @@ import {
 	verifySsoDomain
 } from '../../src/lib/server/sso';
 import { systemCtx, withTenant } from '../../src/lib/server/tenancy';
+import { whileRestricted } from '../licence';
 import { createTenant, createUser, TEST_LOCALE } from './helpers';
 
 type Member = ReturnType<typeof requireMember>;
@@ -295,6 +296,24 @@ describe('SCIM provisioning', () => {
 		await revokeScimToken(who.olga);
 		expect((await scim(tokens.olga, 'GET', 'Users')).status).toBe(401);
 		expect((await withTenant(sys(other), loadSso)).connection!.scimPrefix).toBeNull();
+	});
+
+	it('on a restricted licence refuses new and returning people but still removes access', async () => {
+		await setMemberStatus(toActor(who.own), ids.held, 'active');
+		await whileRestricted(async () => {
+			const made = await scim(tokens.own, 'POST', 'Users', { userName: `late-${run}@${DOMAIN_A}` });
+			expect([made.status, made.body.detail]).toEqual([
+				402,
+				'Your licence does not allow changes. Ask the owner to renew it.'
+			]);
+			expect((await deactivate(tokens.own, ids.held)).status).toBe(200);
+			expect(await statusOf(ids.held)).toEqual({ status: 'disabled', by: 'scim' });
+			expect((await activate(tokens.own, ids.held)).status).toBe(402);
+			expect(await statusOf(ids.held)).toEqual({ status: 'disabled', by: 'scim' });
+			await expect(setMemberStatus(toActor(who.own), ids.held, 'active')).rejects.toMatchObject({ status: 402 });
+			expect((await scim(tokens.own, 'GET', 'Users')).status).toBe(200);
+		});
+		expect((await activate(tokens.own, ids.held)).status).toBe(200);
 	});
 
 	it('locks out an address after repeated bad tokens', async () => {

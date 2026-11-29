@@ -8,6 +8,7 @@ import { openingView, purgeTenantCandidates, saveOpening } from '../../src/lib/s
 import { closeRedis, redisReady, rkey } from '../../src/lib/server/redis';
 import { getObject } from '../../src/lib/server/storage';
 import { systemCtx, withTenant } from '../../src/lib/server/tenancy';
+import { whileRestricted } from '../licence';
 import { createTenant, createUser, TEST_LOCALE } from './helpers';
 
 type Member = ReturnType<typeof requireMember>;
@@ -189,6 +190,15 @@ describe('applying', () => {
 	it('answers a repeat email with the same success and keeps one row', async () => {
 		expect(await code(apply(await applicant('RINA@example.com')))).toBe('ok');
 		expect(await rows('rina@example.com')).toHaveLength(1);
+	});
+
+	it('on a restricted licence still shows the job but takes no application', async () => {
+		await resetLimits();
+		await whileRestricted(async () => {
+			const fields = await applicant('late@example.com');
+			expect(await code(apply(fields))).toBe('licence_restricted');
+		});
+		expect(await rows('late@example.com')).toHaveLength(0);
 	});
 
 	it('quietly drops bots: honeypot, too fast, stale, forged or borrowed token', async () => {

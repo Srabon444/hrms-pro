@@ -8,6 +8,7 @@ import { config } from '../config';
 import { authPool } from '../db';
 import { membershipRoles, memberships, roles, ssoDomains, users } from '../db/schema';
 import { AppError } from '../errors';
+import { assertWritable } from '../licence';
 import { advisoryLock, LOCK } from '../locks';
 import { closeStreams } from '../live-bus';
 import { log } from '../log';
@@ -181,6 +182,7 @@ async function globalUser(email: string, name: string) {
 async function createUser(ctx: Ctx, body: unknown) {
 	const parsed = newUser.safeParse(body);
 	if (!parsed.success) throw new ScimError(400, 'userName must be an email address.', 'invalidValue');
+	await assertWritable(ctx.tenantId);
 	const input = parsed.data;
 	const domain = input.userName.split('@')[1];
 	const ok = await withTenant(systemCtx(ctx.tenantId), (tx) =>
@@ -243,6 +245,7 @@ async function setActive(ctx: Ctx, id: string, want: boolean | undefined) {
 			return { row: await one(tx, id), userId: m.userId };
 		}
 		if (want === true && m.status === 'disabled' && m.disabledBy === 'scim') {
+			await assertWritable(ctx.tenantId);
 			await tx.update(memberships).set({ status: 'active', disabledBy: null }).where(eq(memberships.id, id));
 			await auditEvent(tx, sys, 'memberships', id, 'scim.reactivate');
 			return { row: await one(tx, id), userId: null };

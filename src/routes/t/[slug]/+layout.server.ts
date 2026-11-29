@@ -3,6 +3,7 @@ import { allowedSettingsPages, NAV } from '#lib/nav.ts';
 import { aiFeaturesOn } from '#lib/server/ai/settings.ts';
 import { notifications } from '#lib/server/db/schema/index.ts';
 import { AppError } from '#lib/server/errors.ts';
+import { licenceRefused } from '#lib/server/licence-gate.ts';
 import { entitlement, licenceNotice } from '#lib/server/licence.ts';
 import { can, requireMember, userCtx } from '#lib/server/rbac/access.ts';
 import { modulesOn } from '#lib/server/modules.ts';
@@ -10,7 +11,7 @@ import { tenantCurrency } from '#lib/server/settings.ts';
 import { withTenant } from '#lib/server/tenancy/index.ts';
 import type { LayoutServerLoad } from './$types';
 
-export const load: LayoutServerLoad = async ({ locals }) => {
+export const load: LayoutServerLoad = async ({ locals, url }) => {
 	const m = requireMember(locals);
 	const { unread, currency, modules, ai } = await withTenant(userCtx(m), async (tx) => ({
 		unread: (
@@ -28,7 +29,11 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 		(err) => (err instanceof AppError ? { notice: err.message, sandbox: false } : Promise.reject(err))
 	);
 	return {
-		licence: { notice: can(m.access, 'settings.manage') ? licence.notice : null, sandbox: licence.sandbox },
+		licence: {
+			notice: can(m.access, 'settings.manage') ? licence.notice : null,
+			sandbox: licence.sandbox,
+			refused: licenceRefused(url)
+		},
 		tenant: { id: m.tenant.id, slug: m.tenant.slug, name: m.tenant.name },
 		membership: { status: locals.membership!.status },
 		user: { id: m.user.userId, name: m.user.name, email: m.user.email },

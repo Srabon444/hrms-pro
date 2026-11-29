@@ -40,3 +40,13 @@ export async function installTestLicence(): Promise<void> {
 	const { instanceId } = await instanceKey();
 	await installLicence(signTest(testLicence(instanceId)), null);
 }
+
+export async function whileRestricted(run: () => Promise<void>): Promise<void> {
+	const { instanceId } = await instanceKey();
+	await installLicence(signTest(testLicence(instanceId, { host: true })), null);
+	try {
+		await run();
+	} finally {
+		await installTestLicence();
+	}
+}

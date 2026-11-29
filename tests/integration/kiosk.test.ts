@@ -25,6 +25,7 @@ import { loadAccess, type requireMember } from '../../src/lib/server/rbac/access
 import { closeRedis, redisReady, rkey } from '../../src/lib/server/redis';
 import { systemCtx, withTenant } from '../../src/lib/server/tenancy';
 import { listWorkSites, savePunchRule, saveWorkSite } from '../../src/lib/server/work-sites';
+import { whileRestricted } from '../licence';
 import { createTenant, createUser, TEST_LOCALE } from './helpers';
 
 const redisDown = vi.hoisted(() => ({ on: false }));
@@ -291,6 +292,21 @@ describe('kiosk punches', () => {
 			{ last_seen_at: Date }[]
 		>`select last_seen_at from kiosk_devices where id = ${d.id}`;
 		expect(new Date(seen.last_seen_at).toISOString()).toBe('2026-11-25T07:00:00.000Z');
+	});
+
+	it('on a restricted licence keeps punching on paired kiosks and refuses new pairings', async () => {
+		const d = await device((await newKiosk('Restricted lobby')).token);
+		const [site] = await withTenant(sys(), listWorkSites);
+		await saveKiosk(ctx(), '', { name: 'Late kiosk', siteId: site.id, ipCidrs: '' });
+		const late = (await withTenant(sys(), listKiosks)).find((x) => x.name === 'Late kiosk')!;
+		const link = await kioskPairLink(ctx(), late.id);
+		await whileRestricted(async () => {
+			expect(await code(pairKiosk(link.split('#')[1], '198.51.100.9'))).toBe('licence_restricted');
+			expect(
+				await at('2026-11-28T09:02:00+06:00', () => kioskPunch(d, { code: codes.ana, pin: PIN.ana }))
+			).toMatchObject({ firstName: 'Ana', time: '09:02' });
+		});
+		await pairKiosk(link.split('#')[1], '198.51.100.9');
 	});
 
 	it('gives the same answer in the same time for an unknown code and a wrong PIN', async () => {

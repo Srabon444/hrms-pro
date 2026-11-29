@@ -20,6 +20,7 @@ import { processors } from '../../src/lib/server/jobs';
 import { provisionTenant } from '../../src/lib/server/platform/tenants';
 import { closeQueues, startWorker } from '../../src/lib/server/queue';
 import { closeRedis } from '../../src/lib/server/redis';
+import { whileRestricted } from '../licence';
 import { mailLink, waitForMail } from '../mailpit';
 
 const worker = startWorker('mail', processors.mail);
@@ -157,6 +158,20 @@ describe('invitations', () => {
 		).rejects.toMatchObject({
 			code: 'invitation_invalid'
 		});
+	});
+
+	it('refuses to join an organisation whose licence is restricted and keeps no new account', async () => {
+		const ownerEmail = `${randomUUID()}@test.local`;
+		const t = await provisionTenant({ slug: `inv-${randomUUID().slice(0, 8)}`, name: 'Inv', ownerEmail }, null);
+		await whileRestricted(async () => {
+			await expect(
+				registerFromInvitation(t.invitationToken, { name: 'Owner', password: PW }, meta())
+			).rejects.toMatchObject({ code: 'licence_restricted', status: 402 });
+		});
+		expect(await ownerPool().sql`select 1 from users where email = ${ownerEmail}`).toHaveLength(0);
+		expect((await registerFromInvitation(t.invitationToken, { name: 'Owner', password: PW }, meta())).tenantSlug).toBe(
+			t.slug
+		);
 	});
 
 	it('refuses to accept an invitation for a different email', async () => {
