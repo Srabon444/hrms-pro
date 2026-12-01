@@ -3,6 +3,7 @@ import { money } from '../money';
 import { announcementFeed } from './announcements';
 import { pendingApprovals } from './approvals';
 import { todayPunches } from './attendance';
+import { dashboardCharts, payrollMonths } from './dashboard-charts';
 import { addDays } from './dates';
 import { weekCelebrations } from './directory';
 import { employeeDocuments, employees, payrollRuns, payslips } from './db/schema';
@@ -15,8 +16,9 @@ import { modulesOn } from './modules';
 import { canSeePayroll } from './payroll';
 import { can, userCtx, type Access, type requireMember } from './rbac/access';
 import { resolveScope, scopeWhere } from './rbac/scope';
+import { reportCtx } from './reports';
 import { headcountReport } from './reports/people';
-import { readSettings } from './settings';
+import { readSettings, tenantCurrency } from './settings';
 import { withTenant, type Tx } from './tenancy';
 
 export const DASHBOARD_LIST_SIZE = 5;
@@ -28,14 +30,18 @@ async function headcount(tx: Tx, access: Access, today: string) {
 		params: { from, to: today, departmentId: null, departmentName: null },
 		access
 	});
-	const all = sections.find((s) => s.key === 'departments')!.rows.at(-1)!.cells;
+	const departments = sections.find((s) => s.key === 'departments')!;
+	const all = departments.rows.at(-1)!.cells;
 	return {
-		from,
-		start: Number(all.start),
-		joiners: Number(all.joiners),
-		leavers: Number(all.leavers),
-		end: Number(all.end),
-		attrition: all.attrition
+		departments,
+		card: {
+			from,
+			start: Number(all.start),
+			joiners: Number(all.joiners),
+			leavers: Number(all.leavers),
+			end: Number(all.end),
+			attrition: all.attrition
+		}
 	};
 }
 
@@ -90,23 +96,38 @@ async function lastRun(tx: Tx) {
 export async function homeDashboard(m: ReturnType<typeof requireMember>) {
 	const a = m.access;
 	const payroll = canSeePayroll(a);
-	return withTenant(userCtx(m, { salaryAll: can(a, 'salary.approve'), payrollAll: payroll }), async (tx) => {
-		const today = await tenantToday(tx);
-		const approvals = await pendingApprovals(tx, a);
-		return {
-			today,
-			announcements: await announcementFeed(tx, a, DASHBOARD_LIST_SIZE),
-			approvals: { count: approvals.length, items: approvals.slice(0, DASHBOARD_LIST_SIZE) },
-			leave: a.employeeId && can(a, 'leave.request') ? (await ownBalances(tx, a)).rows : null,
-			attendance: can(a, 'attendance.punch') ? await todayPunches(tx, a) : null,
-			meals: can(a, 'meal.order') ? ((await myMeals(tx, a))?.days[0] ?? null) : null,
-			out: can(a, 'leave.approve') ? await whoIsOut(tx, a, today, today) : null,
-			headcount: can(a, 'report.headcount') ? await headcount(tx, a, today) : null,
-			probation: can(a, 'employee.update') ? (await probationDue(tx, a)).rows.slice(0, DASHBOARD_LIST_SIZE) : null,
-			documents: await expiringDocuments(tx, a, today),
-			payroll: payroll ? await lastRun(tx) : null,
-			celebrations: can(a, 'directory.read') ? await weekCelebrations(tx, today) : null,
-			kudos: (await modulesOn(tx)).has('kudos') ? await kudosWall(tx, a, DASHBOARD_LIST_SIZE, false) : null
-		};
-	});
+	const home = await withTenant(
+		userCtx(m, { salaryAll: can(a, 'salary.approve'), payrollAll: payroll }),
+		async (tx) => {
+			const today = await tenantToday(tx);
+			const approvals = await pendingApprovals(tx, a);
+			const own = a.employeeId && can(a, 'leave.request') ? await ownBalances(tx, a) : null;
+			const people = can(a, 'report.headcount') ? await headcount(tx, a, today) : null;
+			const currency = await tenantCurrency(tx);
+			return {
+				today,
+				currency,
+				announcements: await announcementFeed(tx, a, DASHBOARD_LIST_SIZE),
+				approvals: { count: approvals.length, items: approvals.slice(0, DASHBOARD_LIST_SIZE) },
+				leave: own?.rows ?? null,
+				attendance: can(a, 'attendance.punch') ? await todayPunches(tx, a) : null,
+				meals: can(a, 'meal.order') ? ((await myMeals(tx, a))?.days[0] ?? null) : null,
+				out: can(a, 'leave.approve') ? await whoIsOut(tx, a, today, today) : null,
+				headcount: people?.card ?? null,
+				probation: can(a, 'employee.update') ? (await probationDue(tx, a)).rows.slice(0, DASHBOARD_LIST_SIZE) : null,
+				documents: await expiringDocuments(tx, a, today),
+				payroll: payroll ? await lastRun(tx) : null,
+				celebrations: can(a, 'directory.read') ? await weekCelebrations(tx, today) : null,
+				kudos: (await modulesOn(tx)).has('kudos') ? await kudosWall(tx, a, DASHBOARD_LIST_SIZE, false) : null,
+				charts: await dashboardCharts({ tx, a, today, currency }, own, people?.departments ?? null)
+			};
+		}
+	);
+	if (can(a, 'report.payroll'))
+		home.charts.push(
+			await withTenant(reportCtx(m, 'payroll'), (tx) =>
+				payrollMonths({ tx, a, today: home.today, currency: home.currency })
+			)
+		);
+	return home;
 }

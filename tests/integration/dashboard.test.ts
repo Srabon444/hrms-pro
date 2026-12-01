@@ -245,6 +245,34 @@ describe('home dashboard', () => {
 		expect(d.approvals.items.map((i) => i.title)).toContain('Cy: ৳60000.00 from 2026-12-01');
 	});
 
+	it('shows each role only the charts its permissions allow', async () => {
+		const ids = async (key: string) => (await home(key)).charts.map((c) => c.id);
+		const people = ['headcount-trend', 'joiners-leavers', 'headcount-departments'];
+		expect(await ids('ana')).toEqual(['my-hours', 'my-leave', ...people]);
+		expect(await ids('lea')).toEqual(['my-hours', 'my-leave', 'team-today', 'late-weeks']);
+		expect(await ids('hr')).toEqual([
+			'team-today',
+			'late-weeks',
+			...people,
+			'attendance-rate',
+			'leave-types',
+			'hiring-funnel',
+			'expense-categories',
+			'utilisation'
+		]);
+		expect(await ids('pay')).toEqual(['payroll-months']);
+		expect(await ids('fin')).toEqual(['expense-categories', 'meal-cost', 'payroll-months']);
+	});
+
+	it('charts own leave and payroll by month like the matching pages', async () => {
+		const leave = (await home('ana')).charts.find((c) => c.id === 'my-leave')!;
+		const casual = leave.labels.indexOf('Casual leave');
+		expect(leave.series.map((s) => s.data[casual])).toEqual([1, 0, 0, 10]);
+		const pay = (await home('pay')).charts.find((c) => c.id === 'payroll-months')!;
+		expect(pay.series[0].data.slice(-3)).toEqual([50000, 120000, null]);
+		expect(pay.summary).toBe('Gross pay ৳120000.00 in Oct 2026.');
+	});
+
 	it('drops personal cards once the tenant takes those permissions away from employees', async () => {
 		await withTenant(sys(), async (tx) => {
 			const [employee] = await tx.select().from(roles).where(eq(roles.key, 'employee'));

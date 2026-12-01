@@ -156,6 +156,11 @@ Vitest · Playwright · Docker.
   with an hourly reminder to those who have not sent it. Employees fill it from the phone, with a camera photo and an
   optional location; HR, department heads and line managers read the answers for the people in their scope. Anyone can
   also give an ad-hoc task with an optional due date to themselves or to someone they can see; the assignee is notified.
+- **Home dashboard.** The home page keeps its cards for the day and adds charts for what each role may see: own
+  hours and leave; the team today and late arrivals; headcount, joiners and leavers with 12-month attrition, and
+  headcount by department; attendance rate and leave by type; the hiring funnel; payroll cost by month, expenses
+  and meal cost; and utilisation. Each chart needs its report permission and licensed suite, counts only the
+  viewer's scope, uses the same rules as the matching report, links to it and has a "Show as table" view.
 - **Me page.** One place for each person: their own details (edits go through the usual profile and change request
   rules), their payslips, a read-only list of their latest requests across leave, attendance, expenses, loans, the help
   desk, trips and forms, and their own activity (what they did and when, never the values).

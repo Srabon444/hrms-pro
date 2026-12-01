@@ -1,6 +1,7 @@
 <script lang="ts">
 	import AnnouncementCard from '#lib/components/AnnouncementCard.svelte';
 	import AskHr from '#lib/components/AskHr.svelte';
+	import DashboardChart from '#lib/components/DashboardChart.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
 	import { dayMonth } from '#lib/day-month.ts';
 	import type { PageProps } from './$types';
@@ -10,6 +11,20 @@
 	const base = $derived(`/t/${data.tenant.slug}`);
 	const hours = (minutes: number) => (Math.round(minutes / 6) / 10).toFixed(1);
 	const status = (s: string) => s.replaceAll('_', ' ');
+	const GROUPS = [
+		['me', 'You'],
+		['team', 'Your team'],
+		['people', 'People'],
+		['time', 'Attendance and leave'],
+		['hiring', 'Hiring'],
+		['money', 'Money'],
+		['work', 'Projects']
+	] as const;
+	const groups = $derived(
+		GROUPS.map(([key, title]) => ({ key, title, charts: home?.charts.filter((c) => c.group === key) ?? [] })).filter(
+			(g) => g.charts.length
+		)
+	);
 </script>
 
 <svelte:head><title>{data.tenant.name} · HRMS</title></svelte:head>
@@ -177,6 +192,15 @@
 			</Card>
 		{/if}
 	</div>
+
+	{#each groups as g (g.key)}
+		<section class="mt-8" aria-label={g.title}>
+			<h2 class="section-title">{g.title}</h2>
+			<div class="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+				{#each g.charts as chart (chart.id)}<DashboardChart {chart} {base} />{/each}
+			</div>
+		</section>
+	{/each}
 
 	{#if data.ai.ask}
 		<section class="mt-6 max-w-3xl rounded-xl bg-white p-5 ring-1 ring-slate-200" aria-label="Ask HR">
