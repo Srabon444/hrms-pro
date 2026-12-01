@@ -296,7 +296,7 @@ Vitest · Playwright · Docker.
   with a keyed hash. Issuers add customers and issue, renew and revoke licences from an install's request code;
   offline, perpetual and large licences need a second person to sign. Online licences are activated with a
   one-time code: the install signs the request with its key and gets a signed lease, renewed by an hourly heartbeat
-  that also spots a copied server. See RUNBOOK "Licence portal".
+  that also spots a copied server or a new address, which the customer's contact confirms by email. See RUNBOOK "Licence portal".
 - **Tested.** 1,000+ unit, integration and end-to-end tests run against real Postgres, Redis and MinIO; a shared leak
   helper checks that reads stay inside each viewer's scope and tenant.
 

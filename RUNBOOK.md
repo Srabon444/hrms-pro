@@ -120,6 +120,12 @@ licence.
 - Copied server (a restored backup or a cloned VM sending a spent token): that copy gets a 7-day "another server is
   using this licence" lease that is never renewed, and the portal page shows "Clone suspected until …". If the
   original stays silent for 48 hours, the copy takes over. A second copy within 30 days is refused: ask the vendor.
+  To keep a restored server at once, ask the vendor to email your contact a restore confirmation; once you confirm,
+  the restored copy takes over at its next heartbeat.
+- New address: a heartbeat from a different `APP_URL` gets a "confirm the new address" lease. The organisation is
+  in grace for 14 days from the first heartbeat at the new address, then restricted. Moving back to the old address
+  ends it. To keep the new address, ask the vendor to email your contact a confirmation link and open it; the next
+  heartbeat (within an hour) is back to normal.
 - States: `active`; `grace` after expiry, for the licence's grace days (14 by default); `restricted` after that, or
   when the licence is missing, for another server, not started, past its updates period, beyond its organisation
   count, or when the server clock is more than 72 hours before the clock floor (fix NTP).
@@ -183,9 +189,10 @@ licence.
 The licence portal is for vendor staff, not customers. It runs from the same image as a separate deployment with
 `APP_ROLE=portal`, on its own host and its own database. It serves only `/portal/**`, and the app answers 404 there.
 
-- Configuration: `APP_ROLE=portal`, `PORTAL_DATABASE_URL` (a database of its own; the portal needs no Redis, S3 or
-  mail), `PORTAL_ENC_KEYS` (same `kid:base64(32 bytes)` format as `APP_ENC_KEYS`, a separate key), `ORIGIN` and
-  `PORT`. Run `npx tsx src/cli.ts portal-migrate` before the first start and after each upgrade.
+- Configuration: `APP_ROLE=portal`, `PORTAL_DATABASE_URL` (a database of its own; the portal needs no Redis or S3),
+  `PORTAL_ENC_KEYS` (same `kid:base64(32 bytes)` format as `APP_ENC_KEYS`, a separate key), `ORIGIN` and `PORT`.
+  Confirmation emails need `PORTAL_URL` (the portal's public address, https in production), `PORTAL_SMTP_URL` and
+  `PORTAL_MAIL_FROM`; without them the confirmation button answers that mail is not set up. Run `npx tsx src/cli.ts portal-migrate` before the first start and after each upgrade.
 - Signing keys: `PORTAL_LICENCE_KEYS=p1:/run/secrets/licence-p1.pem` names one or two licence private keys as
   `kid:path`, mounted as files and never baked into the image. Each kid must be a licence key the release trusts and
   each file must match it, or the portal refuses to sign. The host must run NTP: the portal refuses to sign when its
@@ -229,6 +236,20 @@ The licence portal is for vendor staff, not customers. It runs from the same ima
 - Heartbeat: `POST /portal/api/v1/heartbeat` (signed like activation, 120 a minute per address) trades the install's
   one-use token for a new lease and token; a repeated request ID gets the same answer. A spent token from the same
   install marks a clone (`licence.clone_suspected`, audited); promotion is audited as `licence.clone_promoted`.
+  A primary heartbeat from a new address returns `rebind_required` with a grace end fixed at the first sighting plus
+  14 days (`licence.address_changed`); the page shows "New address … not confirmed".
+- Confirmations: set the customer's contact email on the Customers page (issuers). On the licence page, "Email the
+  contact to confirm the new address" or "…to confirm a restore" sends a one-time link, valid 72 hours, that only
+  the newest email for that activation can use. The contact opens `/portal/confirm/<token>` without signing in and
+  presses Confirm (20 a minute per address). A confirmed address becomes the activation's address; a confirmed
+  restore promotes the suspected copy at its next heartbeat. A link for an address the server has since left is
+  refused, and so is any link once the licence is revoked or the contact changes. A failed send keeps the earlier
+  link working. Sends and confirmations are audited (`licence.confirmation_sent`, `licence.confirmed`).
+- Portal restored from a backup: tokens are signed with a key derived from `PORTAL_ENC_KEYS`, so after a database
+  restore the portal accepts a token it no longer has when the signature checks, the token is under 30 days old and
+  newer than every token it remembers. It is accepted once (`licence.token_restored`) and lease sequence numbers
+  continue above the install's last one. If a stale copy of the server came first, a newer token issued before the
+  restore still wins and the stale copy is then treated as a copy. Keep `PORTAL_ENC_KEYS` (and retired keys) with the backup's secrets.
   Activation rows show last seen and seats. `PORTAL_REVOKED_KIDS=p0,e0` lists retired signing key IDs (up to 16)
   that every lease carries; installs stop trusting them.
 - Staff (admins): add staff with roles and send them the setup link yourself; "Reset access" clears the password,
