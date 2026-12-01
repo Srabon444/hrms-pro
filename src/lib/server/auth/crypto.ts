@@ -88,3 +88,10 @@ export function keyedMacMatches(purpose: string, stored: string, payload: string
 	const expected = keyedHmac(key ?? r.keys.get(r.active)!, purpose, payload);
 	return !!key && safeEqual(mac ?? '', expected);
 }
+
+export const ringDigests = (purpose: string, payload: Buffer, r: KeyRing = keyRing()): Buffer[] =>
+	[r.active, ...[...r.keys.keys()].filter((k) => k !== r.active)].map((kid) =>
+		createHmac('sha256', purposeKey(r.keys.get(kid)!, purpose))
+			.update(payload)
+			.digest()
+	);

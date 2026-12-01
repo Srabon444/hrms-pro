@@ -22,6 +22,7 @@ export const heartbeatRequest = z.strictObject({
 	licence_id: z.uuid(),
 	token: z.string().regex(TOKEN),
 	request_id: z.uuid(),
+	seq: z.int().min(1).max(1_000_000_000).optional(),
 	seats: z.int().min(0).max(100_000_000),
 	...signedBy
 });

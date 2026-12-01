@@ -34,6 +34,8 @@ export function testEnv(db: string, extra: Record<string, string> = {}): Record<
 		PORTAL_LICENCE_KEYS: testSigningKey('licence'),
 		PORTAL_LEASE_KEYS: testSigningKey('lease'),
 		LICENCE_PORTAL_URL: 'http://localhost:4174',
+		PORTAL_URL: 'http://localhost:4174',
+		PORTAL_SMTP_URL: e.SMTP_URL ?? 'smtp://localhost:51025',
 		REDIS_PREFIX: db,
 		S3_BUCKET: db.replace(/_/g, '-'),
 		TEST_MODE: '1',
