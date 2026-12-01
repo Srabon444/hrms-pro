@@ -1,0 +1,1 @@
+ALTER TABLE "activations" ADD COLUMN "restored_at" timestamp with time zone;

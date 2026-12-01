@@ -217,6 +217,7 @@ async function heartbeat(portal: string, h: Held) {
 		licence_id: h.licence_id,
 		token: decrypt(h.token, undefined, `lease:${h.licence_id}`),
 		request_id: h.pending_request,
+		seq: h.seq,
 		seats: h.seats
 	});
 	const document = answer.lease.trim();

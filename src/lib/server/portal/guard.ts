@@ -5,6 +5,7 @@ export const PORTAL_ROUTES = {
 	'/portal/login': 'open',
 	'/portal/login/code': 'open',
 	'/portal/setup/[token]': 'open',
+	'/portal/confirm/[token]': 'open',
 	'/portal/logout': 'open',
 	'/portal/healthz': 'open',
 	'/portal/staff': 'admin',

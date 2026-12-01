@@ -7,6 +7,7 @@ import { instanceIdentity, instanceIdOf, instanceSigner } from '../../src/lib/se
 import { entitlements, readLease, readLicence, syncRevokedKids } from '../../src/lib/server/licence';
 import { activateLicence, heartbeatLeases, leaseSummary, storeLease } from '../../src/lib/server/licence-online';
 import { activate, createActivationCode, heartbeat } from '../../src/lib/server/portal/activations';
+import { confirm, confirmationView, sendConfirmation } from '../../src/lib/server/portal/confirmations';
 import { closePortalPool, portalPool } from '../../src/lib/server/portal/db';
 import {
 	approveVersion,
@@ -25,6 +26,10 @@ import { systemCtx, withTenant } from '../../src/lib/server/tenancy';
 import { actions, load } from '../../src/routes/t/[slug]/settings/licence/+page.server';
 import { installTestLicence, signTest, testLicence } from '../licence';
 import { createTenant, createUser, TEST_LOCALE } from './helpers';
+import { waitForMail } from '../mailpit';
+import { sha256 } from '../../src/lib/server/auth/crypto';
+import { setCustomerContact } from '../../src/lib/server/portal/licences';
+import nodemailer from 'nodemailer';
 
 const app = () => ownerPool().sql;
 const portal = () => portalPool().sql;
@@ -352,6 +357,7 @@ async function beat(licenceId: string, token: string, over: Record<string, unkno
 		licence_id: licenceId,
 		token,
 		request_id: crypto.randomUUID(),
+		seq: 1,
 		seats: 3,
 		...over
 	});
@@ -404,6 +410,7 @@ describe('licence heartbeat', () => {
 			licence_id: licenceId,
 			token,
 			request_id: crypto.randomUUID(),
+			seq: 1,
 			seats: 1
 		});
 		const [x, y] = await Promise.all([heartbeat(req.body, req.signature), heartbeat(req.body, req.signature)]);
@@ -414,7 +421,7 @@ describe('licence heartbeat', () => {
 		await expect(beat(licenceId, 'A'.repeat(43))).rejects.toMatchObject({ status: 401, code: 'unknown_token' });
 		const stranger = generateKeyPairSync('ed25519');
 		const foreign = await signedBody(
-			{ code: undefined, licence_id: licenceId, token: x.token, request_id: crypto.randomUUID(), seats: 1 },
+			{ code: undefined, licence_id: licenceId, token: x.token, request_id: crypto.randomUUID(), seq: 1, seats: 1 },
 			stranger
 		);
 		await expect(heartbeat(foreign.body, foreign.signature)).rejects.toMatchObject({ status: 401 });
@@ -563,6 +570,7 @@ describe('licence heartbeat', () => {
 			licence_id: licenceId,
 			token: t1,
 			request_id: crypto.randomUUID(),
+			seq: 1,
 			seats: 1
 		});
 		const first = await heartbeat(lost.body, lost.signature);
@@ -580,5 +588,282 @@ describe('licence heartbeat', () => {
 		const [pruned] = await portal()`
 			select 1 from heartbeats where request_id = ${JSON.parse(lost.body).request_id}`;
 		expect(pruned).toBeUndefined();
+	});
+});
+
+async function contactFor(licenceId: string) {
+	const email = `contact${++n}-${Date.now()}@customer.test`;
+	await portal()`update customers set contact = ${email} where id = (select customer_id from licences where id = ${licenceId})`;
+	return email;
+}
+
+async function mailedToken(to: string) {
+	return (await waitForMail(to)).text.match(/\/portal\/confirm\/([\w-]+)/)![1];
+}
+
+const activationOf = async (licenceId: string) =>
+	(
+		await portal()<
+			{ id: string }[]
+		>`select id from activations where licence_id = ${licenceId} and activated_at is not null`
+	)[0].id;
+
+describe('server moves and restores', () => {
+	it('asks to confirm a new server address: grace fixed at first sight, confirmed by the contact, back to active', async () => {
+		const licenceId = await onlineLicence();
+		const code = await createActivationCode(licenceId, await issuer);
+		ip = '198.51.100.30';
+		const spy = viaRoute();
+		await activateLicence(code, null, { scope: 'instance' });
+		const tenants = await app()<{ id: string }[]>`select id from tenants where status = 'active' limit 2`;
+		await portal()`update activations set app_url = 'https://old.example.com' where licence_id = ${licenceId}`;
+		await heartbeatLeases();
+		const moved = readLease(
+			(await app()`select document from licence_leases where licence_id = ${licenceId}`)[0].document
+		);
+		expect(moved.status).toBe('rebind_required');
+		const [a] =
+			await portal()`select app_url, pending_url, rebind_since from activations where licence_id = ${licenceId}`;
+		expect(a).toMatchObject({ app_url: 'https://old.example.com', pending_url: config().APP_URL });
+		expect(Date.parse(moved.grace_until!) - new Date(a.rebind_since).getTime()).toBe(14 * 86_400_000);
+		for (const t of tenants)
+			expect((await entitlements([t.id])).get(t.id)).toMatchObject({ state: 'grace', reasons: ['rebind'] });
+		await heartbeatLeases();
+		const again = readLease(
+			(await app()`select document from licence_leases where licence_id = ${licenceId}`)[0].document
+		);
+		expect(again).toMatchObject({ status: 'rebind_required', grace_until: moved.grace_until });
+		await portal()`update activations set rebind_since = now() - interval '15 days' where licence_id = ${licenceId}`;
+		await heartbeatLeases();
+		expect((await entitlements([tenants[0].id])).get(tenants[0].id)).toMatchObject({
+			state: 'restricted',
+			reasons: ['rebind']
+		});
+		spy.mockRestore();
+		const to = await contactFor(licenceId);
+		const activationId = await activationOf(licenceId);
+		expect(await sendConfirmation(licenceId, activationId, 'address', await issuer)).toBe(to);
+		const token = await mailedToken(to);
+		expect(await confirmationView(token)).toMatchObject({ kind: 'address', detail: config().APP_URL });
+		expect(await confirm(token, ip)).toBe('address');
+		await expect(confirm(token, ip)).rejects.toMatchObject({ status: 404 });
+		expect(await confirmationView(token)).toBeNull();
+		const [after] =
+			await portal()`select app_url, pending_url, rebind_since from activations where id = ${activationId}`;
+		expect(after).toMatchObject({ app_url: config().APP_URL, pending_url: null, rebind_since: null });
+		viaRoute();
+		await heartbeatLeases();
+		expect((await entitlements([tenants[0].id])).get(tenants[0].id)).toMatchObject({ state: 'active', reasons: [] });
+		const acts = await portal()`select action, staff_id from audit where target = ${licenceId} order by id`;
+		expect(acts.map((r) => r.action).filter((x) => /address|confirm/.test(x))).toEqual([
+			'licence.address_changed',
+			'licence.confirmation_sent',
+			'licence.confirmed'
+		]);
+		await restore();
+	});
+
+	it('clears the address warning when the server returns to its address', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.31';
+		const p2 = await beat(licenceId, t1, { app_url: 'https://new.example.com' });
+		expect(readLease(p2.lease).status).toBe('rebind_required');
+		const p3 = await beat(licenceId, p2.token, { app_url: 'https://third.example.com' });
+		expect(readLease(p3.lease).grace_until).toBe(readLease(p2.lease).grace_until);
+		const p4 = await beat(licenceId, p3.token);
+		expect(readLease(p4.lease)).toMatchObject({ status: 'active' });
+		expect(readLease(p4.lease).grace_until).toBeUndefined();
+		const [a] = await portal()`select pending_url, rebind_since from activations where licence_id = ${licenceId}`;
+		expect(a).toMatchObject({ pending_url: null, rebind_since: null });
+	});
+
+	it('guards confirmation emails and links: issuer only, real contact, something to confirm, newest link only, stale links refused', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.32';
+		const activationId = await activationOf(licenceId);
+		const by = await issuer;
+		await expect(sendConfirmation(licenceId, activationId, 'address', await approver)).rejects.toMatchObject({
+			status: 403
+		});
+		await expect(sendConfirmation(licenceId, activationId, 'address', by)).rejects.toMatchObject({
+			code: 'nothing_to_confirm'
+		});
+		await expect(sendConfirmation(licenceId, activationId, 'restore', by)).rejects.toMatchObject({
+			code: 'nothing_to_confirm'
+		});
+		const p2 = await beat(licenceId, t1, { app_url: 'https://moved.example.com' });
+		await expect(sendConfirmation(licenceId, activationId, 'address', by)).rejects.toMatchObject({
+			code: 'no_contact'
+		});
+		await expect(sendConfirmation(crypto.randomUUID(), activationId, 'address', by)).rejects.toMatchObject({
+			status: 404
+		});
+		const to = await contactFor(licenceId);
+		await sendConfirmation(licenceId, activationId, 'address', by);
+		const old = await mailedToken(to);
+		await sendConfirmation(licenceId, activationId, 'address', by);
+		let fresh = await mailedToken(to);
+		for (let i = 0; i < 20 && fresh === old; i++) fresh = await mailedToken(to);
+		expect(fresh).not.toBe(old);
+		await expect(confirm(old, ip)).rejects.toMatchObject({ status: 404 });
+		await beat(licenceId, p2.token, { app_url: 'https://elsewhere.example.com' });
+		await expect(confirm(fresh, ip)).rejects.toMatchObject({ status: 409, code: 'confirm_stale' });
+		await expect(confirm('x'.repeat(200), ip)).rejects.toMatchObject({ status: 404 });
+		const [row] = await portal()`select pending_url from activations where id = ${activationId}`;
+		expect(row.pending_url).toBe('https://elsewhere.example.com');
+		await portal()`update confirmations set expires_at = now() - interval '1 minute' where activation_id = ${activationId}`;
+		expect(await confirmationView(fresh)).toBeNull();
+	});
+
+	it('promotes a restored copy at once when the contact confirms the restore', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.33';
+		await beat(licenceId, t1);
+		const c1 = await beat(licenceId, t1);
+		expect(readLease(c1.lease).status).toBe('clone_suspected');
+		const activationId = await activationOf(licenceId);
+		const to = await contactFor(licenceId);
+		await sendConfirmation(licenceId, activationId, 'restore', await issuer);
+		const token = await mailedToken(to);
+		expect(await confirmationView(token)).toMatchObject({ kind: 'restore' });
+		expect(await confirm(token, ip)).toBe('restore');
+		const promoted = await beat(licenceId, c1.token);
+		expect(readLease(promoted.lease).status).toBe('active');
+		const [a] = await portal()`select clone_until, restore_confirmed_at from activations where id = ${activationId}`;
+		expect(a).toMatchObject({ clone_until: null, restore_confirmed_at: null });
+		const [audit] = await portal()`
+			select meta from audit where target = ${licenceId} and action = 'licence.clone_promoted'`;
+		expect(audit.meta).toMatchObject({ confirmed: true });
+	});
+
+	it('continues from a token the portal issued after its last backup, once, and keeps the sequence rising', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.34';
+		const p2 = await beat(licenceId, t1);
+		const p3 = await beat(licenceId, p2.token);
+		const p4 = await beat(licenceId, p3.token);
+		expect(readLease(p4.lease).seq).toBe(4);
+		const activationId = await activationOf(licenceId);
+		await portal()`delete from heartbeats where activation_id = ${activationId}`;
+		await portal()`delete from activation_tokens where hash in (${sha256(p3.token)}, ${sha256(p4.token)})`;
+		await portal()`
+			update activation_tokens set used = hash <> ${sha256(p2.token)}, created_at = now() - interval '1 hour'
+			where activation_id = ${activationId}`;
+		await portal()`update activations set seq = 2 where id = ${activationId}`;
+		const back = await beat(licenceId, p4.token, { seq: 4 });
+		expect(readLease(back.lease)).toMatchObject({ status: 'active', seq: 5 });
+		await expect(beat(licenceId, p3.token, { seq: 3 })).rejects.toMatchObject({ status: 401, code: 'unknown_token' });
+		expect(readLease((await beat(licenceId, back.token)).lease).seq).toBe(6);
+		const restored =
+			await portal()`select meta from audit where target = ${licenceId} and action = 'licence.token_restored'`;
+		expect(restored).toHaveLength(1);
+		await expect(beat(licenceId, 'A'.repeat(43))).rejects.toMatchObject({ code: 'unknown_token' });
+	});
+
+	it('refuses a restored token older than 30 days and caps the sequence jump', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.35';
+		const p2 = await beat(licenceId, t1);
+		const activationId = await activationOf(licenceId);
+		await portal()`delete from heartbeats where activation_id = ${activationId}`;
+		await portal()`delete from activation_tokens where hash = ${sha256(p2.token)}`;
+		await portal()`update activation_tokens set used = false, created_at = now() - interval '1 hour' where activation_id = ${activationId}`;
+		vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 31 * 86_400_000 });
+		try {
+			await expect(beat(licenceId, p2.token)).rejects.toMatchObject({ code: 'unknown_token' });
+		} finally {
+			vi.useRealTimers();
+		}
+		const back = await beat(licenceId, p2.token, { seq: 999_999_999 });
+		expect(readLease(back.lease).seq).toBe(2 + 100_000 + 1);
+	});
+
+	it('lets the newest token issued before a portal restore win over a stale copy that came first', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.36';
+		const p2 = await beat(licenceId, t1);
+		const p3 = await beat(licenceId, p2.token);
+		const p4 = await beat(licenceId, p3.token);
+		const activationId = await activationOf(licenceId);
+		await portal()`delete from heartbeats where activation_id = ${activationId}`;
+		await portal()`delete from activation_tokens where hash in (${sha256(p3.token)}, ${sha256(p4.token)})`;
+		await portal()`update activation_tokens set used = hash <> ${sha256(p2.token)} where activation_id = ${activationId}`;
+		const stale = await beat(licenceId, p3.token, { seq: 3 });
+		expect(readLease(stale.lease).status).toBe('active');
+		const legit = await beat(licenceId, p4.token, { seq: 4 });
+		expect(readLease(legit.lease).status).toBe('active');
+		expect(readLease((await beat(licenceId, stale.token)).lease).status).toBe('clone_suspected');
+		const next = await beat(licenceId, legit.token);
+		expect(readLease(next.lease).status).toBe('active');
+		await expect(beat(licenceId, p3.token, { seq: 3 })).rejects.toMatchObject({ code: 'clone_limit' });
+	});
+
+	it('accepts a forgotten token issued moments after the last one the portal kept, and a heartbeat without seq', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.37';
+		const p2 = await beat(licenceId, t1, { seq: undefined });
+		const p3 = await beat(licenceId, p2.token);
+		await portal()`delete from heartbeats where token_hash = ${sha256(p2.token)}`;
+		await portal()`delete from activation_tokens where hash = ${sha256(p3.token)}`;
+		await portal()`update activation_tokens set used = false where hash = ${sha256(p2.token)}`;
+		expect(readLease((await beat(licenceId, p3.token, { seq: undefined })).lease).status).toBe('active');
+	});
+
+	it('keeps the old link when a new confirmation email fails, and refuses links on a revoked licence', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.38';
+		await beat(licenceId, t1, { app_url: 'https://moved.example.com' });
+		const activationId = await activationOf(licenceId);
+		const to = await contactFor(licenceId);
+		await sendConfirmation(licenceId, activationId, 'address', await issuer);
+		const first = await mailedToken(to);
+		const proto = Object.getPrototypeOf(nodemailer.createTransport({ jsonTransport: true }));
+		const down = vi.spyOn(proto, 'sendMail').mockRejectedValueOnce(new Error('smtp down'));
+		try {
+			await expect(sendConfirmation(licenceId, activationId, 'address', await issuer)).rejects.toMatchObject({
+				status: 502,
+				code: 'mail_failed'
+			});
+		} finally {
+			down.mockRestore();
+		}
+		expect(await confirmationView(first)).toMatchObject({ kind: 'address' });
+		const sent = await portal()`
+			select count(*)::int as n from audit where target = ${licenceId} and action = 'licence.confirmation_sent'`;
+		expect(sent[0].n).toBe(1);
+		await revokeLicence(licenceId, await issuer);
+		expect(await confirmationView(first)).toBeNull();
+		await expect(confirm(first, ip)).rejects.toMatchObject({ status: 404 });
+		const [a] = await portal()`select app_url from activations where id = ${activationId}`;
+		expect(a.app_url).not.toBe('https://moved.example.com');
+	});
+
+	it('voids live links when the contact changes and audits the change', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.39';
+		await beat(licenceId, t1, { app_url: 'https://moved.example.com' });
+		const to = await contactFor(licenceId);
+		await sendConfirmation(licenceId, await activationOf(licenceId), 'address', await issuer);
+		const token = await mailedToken(to);
+		const [{ customer_id }] = await portal()`select customer_id from licences where id = ${licenceId}`;
+		await setCustomerContact(customer_id, 'new-contact@customer.test', await issuer);
+		expect(await confirmationView(token)).toBeNull();
+		const [audit] = await portal()`
+			select meta from audit where target = ${customer_id} and action = 'customer.contact' order by id desc limit 1`;
+		expect(audit.meta).toEqual({ from: to, to: 'new-contact@customer.test' });
+	});
+
+	it('promotes a copy that took over at a new address only to a confirm-the-address lease', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.40';
+		await beat(licenceId, t1);
+		const c1 = await beat(licenceId, t1);
+		const [before] = await portal()`select app_url from activations where licence_id = ${licenceId}`;
+		await portal()`update activations set last_seen_at = now() - interval '49 hours' where licence_id = ${licenceId}`;
+		const took = await beat(licenceId, c1.token, { app_url: 'https://thief.example.com' });
+		expect(readLease(took.lease).status).toBe('rebind_required');
+		const [a] =
+			await portal()`select app_url, pending_url, clone_until from activations where licence_id = ${licenceId}`;
+		expect(a).toMatchObject({ app_url: before.app_url, pending_url: 'https://thief.example.com', clone_until: null });
 	});
 });

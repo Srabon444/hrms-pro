@@ -38,11 +38,11 @@
 	{/if}
 	{#if b.canRun}
 		<div class="mt-3 flex gap-2">
-			<form method="POST" action="?/generate">
+			<form method="POST" action="?period={b.period}&/generate">
 				<input type="hidden" name="period" value={b.period} />
 				<Button type="submit">Prepare drafts for {b.period}</Button>
 			</form>
-			<form method="POST" action="?/issue">
+			<form method="POST" action="?period={b.period}&/issue">
 				<input type="hidden" name="period" value={b.period} />
 				<Button type="submit">Issue bills for {b.period}</Button>
 			</form>
@@ -63,7 +63,7 @@
 						<td>{money(bill.paid, data.currency)}</td>
 						<td>
 							{#if bill.billingMode === 'direct' && (bill.status === 'issued' || bill.status === 'partially_paid')}
-								<form method="POST" action="?/pay" class="flex flex-wrap items-center gap-1">
+								<form method="POST" action="?period={b.period}&/pay" class="flex flex-wrap items-center gap-1">
 									<input type="hidden" name="billId" value={bill.id} />
 									<input
 										name="amount"
@@ -101,14 +101,14 @@
 									slug={data.tenant.slug}
 									attachments={{ files: data.receipts[bill.id] ?? [], canEdit: takesReceipts(bill) }}
 									{form}
-									action="?/receipts"
+									action="?period={b.period}&/receipts"
 									ownerId={bill.id}
 									title={`Receipts of ${bill.name}`}
 									compact
 								/>
 							{/if}
 							{#if bill.status === 'issued' && !bill.paid}
-								<form method="POST" action="?/void">
+								<form method="POST" action="?period={b.period}&/void">
 									<input type="hidden" name="billId" value={bill.id} />
 									<Button type="submit">Void bill of {bill.name}</Button>
 								</form>

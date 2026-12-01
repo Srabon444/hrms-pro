@@ -11,6 +11,7 @@ import {
 } from '#lib/server/portal/licences.ts';
 import { AppError } from '#lib/server/errors.ts';
 import { createActivationCode, listActivations } from '#lib/server/portal/activations.ts';
+import { sendConfirmation } from '#lib/server/portal/confirmations.ts';
 import { error } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -55,6 +56,16 @@ export const actions: Actions = {
 		try {
 			await revokeLicence(params.id, locals.staff!);
 			return { done: 'Licence revoked.' };
+		} catch (err) {
+			return actionError(err, locals.requestId);
+		}
+	},
+	confirmation: async ({ request, params, locals }) => {
+		const form = await request.formData();
+		try {
+			const kind = field(form, 'kind') === 'restore' ? 'restore' : 'address';
+			const to = await sendConfirmation(params.id, field(form, 'activation'), kind, locals.staff!);
+			return { done: `Confirmation email sent to ${to}.` };
 		} catch (err) {
 			return actionError(err, locals.requestId);
 		}

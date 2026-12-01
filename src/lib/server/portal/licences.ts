@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gt, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { MODULE_IDS, MODULES } from '../../modules';
@@ -11,7 +11,15 @@ import { readRequestCode, type LicenceRequest } from '../instance';
 import { FEATURES, licenceSchema, readLicence, signLicence, type Licence } from '../licence';
 import { record } from './audit';
 import { portalPool } from './db';
-import { customers, licences, licenceVersions, staff, type RequestFacts, type StaffRole } from './schema';
+import {
+	confirmations,
+	customers,
+	licences,
+	licenceVersions,
+	staff,
+	type RequestFacts,
+	type StaffRole
+} from './schema';
 import { licenceSigners } from './signing';
 import type { PortalTx, Staff } from './staff';
 
@@ -50,6 +58,37 @@ export async function createCustomer(input: z.input<typeof customerInput>, actor
 		throw err;
 	}
 	return id;
+}
+
+export async function setCustomerContact(id: string, contact: string, actor: Staff) {
+	requireRole(actor, ['issuer'], 'Only issuers can change customers.');
+	const parsed = customerInput.shape.contact.safeParse(contact);
+	if (!isUuid(id) || !parsed.success)
+		throw new AppError('invalid_customer', 'Enter a contact of at most 200 characters.');
+	await db().transaction(async (tx) => {
+		const [old] = await tx
+			.select({ contact: customers.contact })
+			.from(customers)
+			.where(eq(customers.id, id))
+			.for('update');
+		if (!old) throw new AppError('customer_not_found', 'Customer not found.', 404);
+		if (old.contact === parsed.data) return;
+		await tx.update(customers).set({ contact: parsed.data }).where(eq(customers.id, id));
+		await tx
+			.update(confirmations)
+			.set({ expiresAt: sql`now()` })
+			.where(
+				and(
+					inArray(
+						confirmations.licenceId,
+						tx.select({ id: licences.id }).from(licences).where(eq(licences.customerId, id))
+					),
+					isNull(confirmations.usedAt),
+					gt(confirmations.expiresAt, sql`now()`)
+				)
+			);
+		await record(tx, actor.id, 'customer.contact', id, { from: old.contact, to: parsed.data });
+	});
 }
 
 export const listCustomers = () =>

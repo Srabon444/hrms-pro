@@ -13,13 +13,21 @@
 {#if form && 'added' in form}
 	<Alert tone="info" message={`Customer ${form.added} added.`} />
 {/if}
+{#if form && 'contactSaved' in form}
+	<Alert tone="info" message="Contact saved." />
+{/if}
 
 {#if data.staff?.roles.includes('issuer')}
 	<section class="panel space-y-3" aria-label="Add customer">
 		<h2 class="section-title">Add customer</h2>
 		<form method="POST" action="?/add" class="space-y-3">
 			<Field label="Name" name="name" required maxlength={200} />
-			<Field label="Contact" name="contact" maxlength={200} help="Who to send licences to." />
+			<Field
+				label="Contact email"
+				name="contact"
+				maxlength={200}
+				help="Who receives licences and confirms server moves."
+			/>
 			<Button type="submit">Add customer</Button>
 		</form>
 	</section>
@@ -30,8 +38,19 @@
 		{#each data.customers as c (c.id)}
 			<li class="flex flex-wrap items-center gap-2 py-3" data-testid="customer-row">
 				<span class="min-w-0 font-medium break-all text-slate-900">{c.name}</span>
-				<span class="min-w-0 break-all text-slate-500">{c.contact}</span>
 				<span class="text-slate-500">{c.licences} licences</span>
+				{#if data.staff?.roles.includes('issuer')}
+					<form method="POST" action="?/contact" class="flex min-w-0 basis-full flex-wrap items-center gap-2">
+						<input type="hidden" name="id" value={c.id} />
+						<label class="min-w-0 flex-1">
+							<span class="sr-only">Contact email for {c.name}</span>
+							<input name="contact" value={c.contact} maxlength={200} class="input w-full" />
+						</label>
+						<Button type="submit" variant="secondary">Save contact</Button>
+					</form>
+				{:else}
+					<span class="min-w-0 break-all text-slate-500">{c.contact}</span>
+				{/if}
 				{#if data.staff?.roles.includes('issuer')}
 					<a class="ml-auto text-brand-600 hover:underline" href="/portal/licences/new?customer={c.id}">
 						Issue a licence

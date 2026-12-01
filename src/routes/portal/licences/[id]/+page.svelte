@@ -110,8 +110,24 @@
 					{/if}
 					{#if a.cloneUntil}
 						<span class="font-medium text-amber-800" data-testid="activation-clone">
-							· Clone suspected until {day(String(a.cloneUntil))}
+							· Clone suspected until {day(String(a.cloneUntil))}{a.restoreConfirmedAt ? ', restore confirmed' : ''}
 						</span>
+					{/if}
+					{#if a.pendingUrl && a.rebindSince}
+						<span class="font-medium break-all text-amber-800" data-testid="activation-moved">
+							· New address {a.pendingUrl} since {day(String(a.rebindSince))}, not confirmed
+						</span>
+					{/if}
+					{#if !l.revokedAt && !a.revokedAt && can('issuer') && (a.pendingUrl || (a.cloneUntil && !a.restoreConfirmedAt))}
+						<form method="POST" action="?/confirmation" class="mt-2" use:enhance>
+							<input type="hidden" name="activation" value={a.id} />
+							<input type="hidden" name="kind" value={a.pendingUrl ? 'address' : 'restore'} />
+							<Button type="submit" variant="secondary">
+								{a.pendingUrl
+									? 'Email the contact to confirm the new address'
+									: 'Email the contact to confirm a restore'}
+							</Button>
+						</form>
 					{/if}
 				</li>
 			{/each}

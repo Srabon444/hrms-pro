@@ -1,8 +1,8 @@
-import { createPublicKey, randomUUID, verify } from 'node:crypto';
-import { and, desc, eq, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
+import { createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from 'node:crypto';
+import { and, desc, eq, isNotNull, isNull, lt, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { activateRequest, heartbeatRequest, type ActivateAnswer } from '../activation';
-import { decrypt, encrypt, randomToken, sha256 } from '../auth/crypto';
+import { activateRequest, heartbeatRequest, type ActivateAnswer, type HeartbeatRequest } from '../activation';
+import { decrypt, encrypt, randomToken, ringDigests, sha256 } from '../auth/crypto';
 import { AppError } from '../errors';
 import { INSTANCE_REQUEST_PREFIX, instanceIdOf } from '../instance';
 import { signLease } from '../licence';
@@ -12,7 +12,7 @@ import { record } from './audit';
 import { portalConfig } from './config';
 import { portalPool } from './db';
 import { dbClockSkew, MAX_CLOCK_SKEW_MS } from './licences';
-import { activations, activationTokens, heartbeats, licences, licenceVersions } from './schema';
+import { activations, activationTokens, heartbeats, LINEAGES, licences, licenceVersions } from './schema';
 import { leaseSigners } from './signing';
 import type { PortalTx, Staff } from './staff';
 
@@ -23,6 +23,9 @@ const KEEP_ANSWERS_DAYS = 7;
 export const CLONE_DAYS = 7;
 export const PROMOTE_AFTER_MS = 48 * 3_600_000;
 export const DIVERGE_EVERY_DAYS = 30;
+export const REBIND_GRACE_DAYS = 14;
+export const RESTORE_DAYS = 30;
+const RESTORE_SEQ_JUMP = 100_000;
 const SENT_AT_SKEW_MS = 10 * 60_000;
 const DAY = 86_400_000;
 
@@ -32,12 +35,87 @@ const opened = (id: string, blob: string) => decrypt(blob, portalConfig().ring, 
 const refused = (code: string, message: string, status = 409) => new AppError(code, message, status);
 const badCode = () => refused('activation_code', 'That activation code is not valid or has expired.', 404);
 
-async function nextSeq(tx: PortalTx, licenceId: string) {
+async function nextSeq(tx: PortalTx, licenceId: string, held = 0) {
 	const [{ last }] = await tx
 		.select({ last: sql<number>`coalesce(max(${activations.seq}), 0)::int` })
 		.from(activations)
 		.where(eq(activations.licenceId, licenceId));
-	return last + 1;
+	return Math.max(last, Math.min(held, last + RESTORE_SEQ_JUMP)) + 1;
+}
+
+type Lineage = (typeof LINEAGES)[number];
+const TOKEN_PURPOSE = 'activation-token';
+const tokenMacs = (activationId: string, head: Buffer) =>
+	ringDigests(TOKEN_PURPOSE, Buffer.concat([Buffer.from(activationId), head]), portalConfig().ring);
+
+function mintToken(activationId: string, lineage: Lineage) {
+	const at = new Date();
+	const head = Buffer.alloc(16);
+	head.writeUIntBE(at.getTime(), 0, 6);
+	head[6] = LINEAGES.indexOf(lineage);
+	randomBytes(9).copy(head, 7);
+	const token = Buffer.concat([head, tokenMacs(activationId, head)[0].subarray(0, 16)]).toString('base64url');
+	return { token, row: { hash: sha256(token), activationId, lineage, createdAt: at } };
+}
+
+function readToken(activationId: string, token: string): { issuedAt: number; lineage: Lineage } | null {
+	const raw = Buffer.from(token, 'base64url');
+	if (raw.length !== 32) return null;
+	const head = raw.subarray(0, 16);
+	const mac = raw.subarray(16);
+	if (!tokenMacs(activationId, head).some((d) => timingSafeEqual(d.subarray(0, 16), mac))) return null;
+	const lineage = LINEAGES[head[6]];
+	return lineage ? { issuedAt: head.readUIntBE(0, 6), lineage } : null;
+}
+
+async function restoredToken(tx: PortalTx, req: HeartbeatRequest, tokenHash: string) {
+	const held = await tx
+		.select()
+		.from(activations)
+		.where(
+			and(
+				eq(activations.licenceId, req.licence_id),
+				eq(activations.instanceId, req.instance_id),
+				isNotNull(activations.activatedAt)
+			)
+		)
+		.for('update');
+	const now = Date.now();
+	for (const a of held) {
+		const t = readToken(a.id, req.token);
+		if (!t) continue;
+		if (t.issuedAt > now + SENT_AT_SKEW_MS || now - t.issuedAt > RESTORE_DAYS * DAY) return null;
+		if (t.lineage === 'clone' && !a.cloneUntil) return null;
+		const epochMs = (where: SQL | undefined) =>
+			sql<
+				number | null
+			>`(extract(epoch from max(${activationTokens.createdAt}) filter (where ${where ?? sql`true`})) * 1000)::float8`;
+		const [{ newest, before }] = await tx
+			.select({
+				newest: epochMs(undefined),
+				before: epochMs(a.restoredAt ? lt(activationTokens.createdAt, a.restoredAt) : undefined)
+			})
+			.from(activationTokens)
+			.where(eq(activationTokens.activationId, a.id));
+		const newer = (than: number | null) => than === null || t.issuedAt > than;
+		const raced = !!a.restoredAt && t.issuedAt < a.restoredAt.getTime() && newer(before);
+		if (!newer(newest) && !raced) return null;
+		await tx
+			.update(activationTokens)
+			.set({ used: true })
+			.where(and(eq(activationTokens.activationId, a.id), eq(activationTokens.lineage, t.lineage)));
+		const [token] = await tx
+			.insert(activationTokens)
+			.values({ hash: tokenHash, activationId: a.id, lineage: t.lineage, createdAt: new Date(t.issuedAt) })
+			.returning();
+		await tx
+			.update(activations)
+			.set({ restoredAt: new Date(now) })
+			.where(eq(activations.id, a.id));
+		await record(tx, null, 'licence.token_restored', a.licenceId, { activation: a.id, lineage: t.lineage, raced });
+		return { token, a, restored: true };
+	}
+	return null;
 }
 
 async function latestSigned(tx: PortalTx, licenceId: string) {
@@ -93,7 +171,10 @@ export const listActivations = (licenceId: string) =>
 					revokedAt: activations.revokedAt,
 					lastSeenAt: activations.lastSeenAt,
 					lastSeats: activations.lastSeats,
-					cloneUntil: activations.cloneUntil
+					cloneUntil: activations.cloneUntil,
+					pendingUrl: activations.pendingUrl,
+					rebindSince: activations.rebindSince,
+					restoreConfirmedAt: activations.restoreConfirmedAt
 				})
 				.from(activations)
 				.where(eq(activations.licenceId, licenceId))
@@ -197,8 +278,8 @@ export async function activate(raw: string, signature: string | null): Promise<A
 			},
 			leaseKeys
 		);
-		const token = randomToken();
-		await tx.insert(activationTokens).values({ hash: sha256(token), activationId: a.id, lineage: 'primary' });
+		const { token, row } = mintToken(a.id, 'primary');
+		await tx.insert(activationTokens).values(row);
 		await tx
 			.update(activations)
 			.set({ revokedAt: now })
@@ -245,12 +326,13 @@ export async function heartbeat(raw: string, signature: string | null): Promise<
 	const tokenHash = sha256(req.token);
 	return db().transaction(async (tx) => {
 		await tx.execute(sql`select pg_advisory_xact_lock(hashtext('portal-lease'), hashtext(${req.licence_id}))`);
-		const [row] = await tx
+		const [known] = await tx
 			.select({ token: activationTokens, a: activations })
 			.from(activationTokens)
 			.innerJoin(activations, eq(activations.id, activationTokens.activationId))
 			.where(eq(activationTokens.hash, tokenHash))
 			.for('update', { of: activations });
+		const row = known ?? (await restoredToken(tx, req, tokenHash));
 		if (!row || row.a.licenceId !== req.licence_id || row.a.instanceId !== req.instance_id) throw unknownToken();
 		const { token, a } = row;
 		const [done] = await tx.select().from(heartbeats).where(eq(heartbeats.requestId, req.request_id));
@@ -266,35 +348,56 @@ export async function heartbeat(raw: string, signature: string | null): Promise<
 		const live = !l.revokedAt && !a.revokedAt && v?.payload.mode === 'online' && v.payload.instance_id === a.instanceId;
 		const leaseDays = (v?.payload.lease_days ?? 1) * DAY;
 		type Plan = {
-			status: 'active' | 'revoked' | 'clone_suspected';
-			lineage: 'primary' | 'clone';
+			status: 'active' | 'revoked' | 'clone_suspected' | 'rebind_required';
+			lineage: Lineage;
 			from: Date;
 			to: Date;
+			graceUntil?: Date;
 		};
 		let plan: Plan;
 		const fresh = { from: now, to: new Date(now.getTime() + leaseDays) };
 		const set: Partial<typeof activations.$inferInsert> = {};
+		const primary = async (): Promise<Plan> => {
+			const moved = req.app_url !== a.appUrl;
+			const since = moved ? (a.rebindSince ?? now) : null;
+			Object.assign(set, {
+				lastSeenAt: now,
+				lastSeats: req.seats,
+				appVersion: req.app_version,
+				rebindSince: since,
+				pendingUrl: moved ? req.app_url : null
+			});
+			if (moved && !a.rebindSince)
+				await record(tx, null, 'licence.address_changed', a.licenceId, {
+					activation: a.id,
+					from: a.appUrl,
+					to: req.app_url
+				});
+			return since
+				? {
+						status: 'rebind_required',
+						lineage: 'primary',
+						...fresh,
+						graceUntil: new Date(since.getTime() + REBIND_GRACE_DAYS * DAY)
+					}
+				: { status: 'active', lineage: 'primary', ...fresh };
+		};
 		if (!live) plan = { status: 'revoked', lineage: token.lineage, ...fresh };
-		else if (token.lineage === 'primary' && !token.used) {
-			plan = { status: 'active', lineage: 'primary', ...fresh };
-			Object.assign(set, { lastSeenAt: now, lastSeats: req.seats, appUrl: req.app_url, appVersion: req.app_version });
-		} else if (token.lineage === 'clone') {
+		else if (token.lineage === 'primary' && !token.used) plan = await primary();
+		else if (token.lineage === 'clone') {
 			const primarySilent = !a.lastSeenAt || now.getTime() - a.lastSeenAt.getTime() > PROMOTE_AFTER_MS;
 			if (!a.cloneUntil || !a.divergedAt) throw unknownToken();
-			if (primarySilent) {
+			if (primarySilent || a.restoreConfirmedAt) {
 				await tx
 					.update(activationTokens)
 					.set({ used: true })
 					.where(and(eq(activationTokens.activationId, a.id), eq(activationTokens.lineage, 'primary')));
-				plan = { status: 'active', lineage: 'primary', ...fresh };
-				Object.assign(set, {
-					lastSeenAt: now,
-					lastSeats: req.seats,
-					appUrl: req.app_url,
-					appVersion: req.app_version,
-					cloneUntil: null
+				Object.assign(set, { cloneUntil: null, restoreConfirmedAt: null });
+				plan = await primary();
+				await record(tx, null, 'licence.clone_promoted', a.licenceId, {
+					activation: a.id,
+					confirmed: !!a.restoreConfirmedAt
 				});
-				await record(tx, null, 'licence.clone_promoted', a.licenceId, { activation: a.id });
 			} else plan = { status: 'clone_suspected', lineage: 'clone', from: a.divergedAt, to: a.cloneUntil };
 		} else {
 			if (a.divergedAt && now.getTime() - a.divergedAt.getTime() < DIVERGE_EVERY_DAYS * DAY)
@@ -312,7 +415,7 @@ export async function heartbeat(raw: string, signature: string | null): Promise<
 				seats: req.seats
 			});
 		}
-		const seq = await nextSeq(tx, a.licenceId);
+		const seq = await nextSeq(tx, a.licenceId, 'restored' in row ? (req.seq ?? 0) : 0);
 		const lease = signLease(
 			{
 				v: 1,
@@ -323,14 +426,15 @@ export async function heartbeat(raw: string, signature: string | null): Promise<
 				issued_at: plan.from.toISOString(),
 				expires_at: plan.to.toISOString(),
 				status: plan.status,
+				...(plan.graceUntil ? { grace_until: plan.graceUntil.toISOString() } : {}),
 				revoked_kids: portalConfig().PORTAL_REVOKED_KIDS,
 				...(live && v?.document ? { latest: v.document } : {})
 			},
 			leaseKeys
 		);
-		const next = randomToken();
+		const { token: next, row: nextRow } = mintToken(a.id, plan.lineage);
 		await tx.update(activationTokens).set({ used: true }).where(eq(activationTokens.hash, tokenHash));
-		await tx.insert(activationTokens).values({ hash: sha256(next), activationId: a.id, lineage: plan.lineage });
+		await tx.insert(activationTokens).values(nextRow);
 		await tx
 			.update(activations)
 			.set({ ...set, seq })

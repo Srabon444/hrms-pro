@@ -57,3 +57,9 @@ test('the portal and the app each answer only their own pages', async ({ page, r
 	await expect(page).toHaveURL(`${E2E_PORTAL_URL}/portal/login`);
 	expect((await page.goto(`${E2E_PORTAL_URL}/portal/staff`))!.url()).toBe(`${E2E_PORTAL_URL}/portal/login`);
 });
+
+test('a confirmation link opens without signing in and explains a used link', async ({ page }) => {
+	await page.goto(`${E2E_PORTAL_URL}/portal/confirm/${'x'.repeat(43)}`);
+	await expect(page).toHaveURL(`${E2E_PORTAL_URL}/portal/confirm/${'x'.repeat(43)}`);
+	await expect(page.getByRole('heading', { name: 'Link not valid' })).toBeVisible();
+});

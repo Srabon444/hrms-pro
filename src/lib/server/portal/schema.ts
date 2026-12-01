@@ -175,7 +175,11 @@ export const activations = pgTable(
 		lastSeenAt: tstz(),
 		lastSeats: integer(),
 		divergedAt: tstz(),
-		cloneUntil: tstz()
+		cloneUntil: tstz(),
+		pendingUrl: text(),
+		rebindSince: tstz(),
+		restoreConfirmedAt: tstz(),
+		restoredAt: tstz()
 	},
 	(t) => [
 		index().on(t.licenceId),
@@ -216,4 +220,27 @@ export const heartbeats = pgTable(
 		createdAt: tstz().notNull().defaultNow()
 	},
 	(t) => [index().on(t.activationId, t.createdAt)]
+);
+
+export const CONFIRM_KINDS = ['address', 'restore'] as const;
+export type ConfirmKind = (typeof CONFIRM_KINDS)[number];
+
+export const confirmations = pgTable(
+	'confirmations',
+	{
+		id: uuid().primaryKey().defaultRandom(),
+		tokenHash: text().notNull().unique(),
+		licenceId: uuid()
+			.notNull()
+			.references(() => licences.id),
+		activationId: uuid().references(() => activations.id),
+		kind: text().$type<ConfirmKind>().notNull(),
+		detail: text().notNull().default(''),
+		sentTo: text().notNull(),
+		createdBy: uuid().references(() => staff.id),
+		createdAt: tstz().notNull().defaultNow(),
+		expiresAt: tstz().notNull(),
+		usedAt: tstz()
+	},
+	(t) => [index().on(t.activationId), check('confirmations_kind_known', sql`${t.kind} in ('address','restore')`)]
 );
