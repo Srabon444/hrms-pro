@@ -126,6 +126,11 @@ licence.
   in grace for 14 days from the first heartbeat at the new address, then restricted. Moving back to the old address
   ends it. To keep the new address, ask the vendor to email your contact a confirmation link and open it; the next
   heartbeat (within an hour) is back to normal.
+- Moving to a new server (new instance key, for example a fresh install): on the new server, Settings → Licence
+  "Move a licence to this server" (or `npm run cli -- licence-move <licence id>`) asks the portal; the licence's
+  contact gets an email. Confirming shows an activation code once; enter it on the new server ("Activate" or
+  `licence-activate`). The licence then belongs to the new server and the old one gets a revoked lease at its next
+  heartbeat. Online licences only; four moves a year per customer (sandboxes do not count), after that ask the vendor.
 - States: `active`; `grace` after expiry, for the licence's grace days (14 by default); `restricted` after that, or
   when the licence is missing, for another server, not started, past its updates period, beyond its organisation
   count, or when the server clock is more than 72 hours before the clock floor (fix NTP).
@@ -245,6 +250,14 @@ The licence portal is for vendor staff, not customers. It runs from the same ima
   restore promotes the suspected copy at its next heartbeat. A link for an address the server has since left is
   refused, and so is any link once the licence is revoked or the contact changes. A failed send keeps the earlier
   link working. Sends and confirmations are audited (`licence.confirmation_sent`, `licence.confirmed`).
+- Moves: `POST /portal/api/v1/move` (signed by the new install, 10 a minute per address, one email an hour per
+  licence) emails the contact a 72-hour link. Confirming creates a new licence bound to the new install with the
+  latest signed terms unchanged (`moved_from` points to the old one, signed without staff, requester "the licence
+  contact"), revokes the old licence and creates its activation code. More than four moves in 365 days per customer
+  (sandboxes excluded) are refused (`move_limit`): issue a new licence from the new request code and revoke the old
+  one instead. Both the request and the confirmation refuse an expired licence (`licence_expired`) and a new install
+  that already has a live licence (`install_has_licence`). A later request does not cancel an earlier link; the first
+  link confirmed moves the licence and the others stop working. Changing the customer's contact cancels open links.
 - Portal restored from a backup: tokens are signed with a key derived from `PORTAL_ENC_KEYS`, so after a database
   restore the portal accepts a token it no longer has when the signature checks, the token is under 30 days old and
   newer than every token it remembers. It is accepted once (`licence.token_restored`) and lease sequence numbers

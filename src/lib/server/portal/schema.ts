@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+	type AnyPgColumn,
 	bigint,
 	bigserial,
 	boolean,
@@ -100,6 +101,7 @@ export const licences = pgTable(
 		scope: text().$type<Licence['scope']>().notNull(),
 		instanceId: text().notNull(),
 		tenantId: uuid(),
+		movedFrom: uuid().references((): AnyPgColumn => licences.id),
 		revokedAt: tstz(),
 		createdAt: tstz().notNull().defaultNow()
 	},
@@ -130,9 +132,7 @@ export const licenceVersions = pgTable(
 		clockReset: boolean().notNull().default(false),
 		document: text(),
 		documentHash: text(),
-		requestedBy: uuid()
-			.notNull()
-			.references(() => staff.id),
+		requestedBy: uuid().references(() => staff.id),
 		requestedAt: tstz().notNull().defaultNow(),
 		decidedBy: uuid().references(() => staff.id),
 		decidedAt: tstz()
@@ -159,9 +159,7 @@ export const activations = pgTable(
 			.notNull()
 			.references(() => licences.id),
 		codeHash: text().notNull().unique(),
-		createdBy: uuid()
-			.notNull()
-			.references(() => staff.id),
+		createdBy: uuid().references(() => staff.id),
 		createdAt: tstz().notNull().defaultNow(),
 		expiresAt: tstz().notNull(),
 		instanceId: text(),
@@ -222,7 +220,7 @@ export const heartbeats = pgTable(
 	(t) => [index().on(t.activationId, t.createdAt)]
 );
 
-export const CONFIRM_KINDS = ['address', 'restore'] as const;
+export const CONFIRM_KINDS = ['address', 'restore', 'move'] as const;
 export type ConfirmKind = (typeof CONFIRM_KINDS)[number];
 
 export const confirmations = pgTable(
@@ -242,5 +240,5 @@ export const confirmations = pgTable(
 		expiresAt: tstz().notNull(),
 		usedAt: tstz()
 	},
-	(t) => [index().on(t.activationId), check('confirmations_kind_known', sql`${t.kind} in ('address','restore')`)]
+	(t) => [index().on(t.activationId), check('confirmations_kind_known', sql`${t.kind} in ('address','restore','move')`)]
 );

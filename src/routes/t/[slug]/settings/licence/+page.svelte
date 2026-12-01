@@ -112,4 +112,18 @@
 			<Button type="submit">Activate</Button>
 		</form>
 	</section>
+	<section class="mt-6 max-w-3xl panel" aria-label="Move a licence to this server">
+		<h2 class="section-title">Move a licence to this server</h2>
+		<p class="mt-1 text-sm text-slate-600">
+			Moving to a new server? Enter the online licence's id. Its contact gets an email; once they confirm, the page
+			shows an activation code to enter above, and the old server loses the licence.
+		</p>
+		<form method="POST" action="?/move" class="mt-3 space-y-3">
+			<label class="block text-sm text-slate-700">
+				Licence id
+				<input name="licence" required maxlength={36} autocomplete="off" class="input mt-1 block w-full font-mono" />
+			</label>
+			<Button type="submit" variant="secondary">Ask to move the licence</Button>
+		</form>
+	</section>
 {/if}

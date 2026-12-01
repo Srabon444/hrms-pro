@@ -1,4 +1,4 @@
-import { ACTIVATE_MAX_BYTES, SIGNATURE_HEADER, type ActivateAnswer } from '../activation';
+import { ACTIVATE_MAX_BYTES, SIGNATURE_HEADER } from '../activation';
 import { AppError } from '../errors';
 import { limitInstanceCalls } from './activations';
 
@@ -8,7 +8,7 @@ const answer = (body: unknown, status = 200) =>
 const tooLarge = () => answer({ code: 'too_large', message: 'That request is too large.' }, 413);
 
 export const instanceEndpoint =
-	(bucket: 'activate' | 'heartbeat', run: (raw: string, signature: string | null) => Promise<ActivateAnswer>) =>
+	(bucket: 'activate' | 'heartbeat' | 'move', run: (raw: string, signature: string | null) => Promise<unknown>) =>
 	async ({ request, getClientAddress }: { request: Request; getClientAddress: () => string }) => {
 		try {
 			limitInstanceCalls(bucket, getClientAddress());

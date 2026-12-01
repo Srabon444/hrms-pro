@@ -1,13 +1,13 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { ACTIVATE_PATH, HEARTBEAT_PATH } from '../../src/lib/server/activation';
+import { ACTIVATE_PATH, HEARTBEAT_PATH, MOVE_PATH } from '../../src/lib/server/activation';
 import { config } from '../../src/lib/server/config';
 import { closePools, ownerPool } from '../../src/lib/server/db';
 import { instanceIdentity, instanceIdOf, instanceSigner } from '../../src/lib/server/instance';
 import { entitlements, readLease, readLicence, syncRevokedKids } from '../../src/lib/server/licence';
 import { activateLicence, heartbeatLeases, leaseSummary, storeLease } from '../../src/lib/server/licence-online';
 import { activate, createActivationCode, heartbeat } from '../../src/lib/server/portal/activations';
-import { confirm, confirmationView, sendConfirmation } from '../../src/lib/server/portal/confirmations';
+import { confirm, confirmationView, requestMove, sendConfirmation } from '../../src/lib/server/portal/confirmations';
 import { closePortalPool, portalPool } from '../../src/lib/server/portal/db';
 import {
 	approveVersion,
@@ -20,6 +20,7 @@ import type { StaffRole } from '../../src/lib/server/portal/schema';
 import { createStaff, type Staff } from '../../src/lib/server/portal/staff';
 import { POST } from '../../src/routes/portal/api/v1/activate/+server';
 import { POST as BEAT } from '../../src/routes/portal/api/v1/heartbeat/+server';
+import { POST as MOVE } from '../../src/routes/portal/api/v1/move/+server';
 import { addMember, seedTenant } from '../../src/lib/server/platform/tenants';
 import { loadAccess } from '../../src/lib/server/rbac/access';
 import { systemCtx, withTenant } from '../../src/lib/server/tenancy';
@@ -45,11 +46,13 @@ async function person(...roles: StaffRole[]): Promise<Staff> {
 const issuer = person('issuer');
 const approver = person('approver');
 
-async function onlineLicence(mode: 'online' | 'offline' = 'online') {
+async function onlineLicence(mode: 'online' | 'offline' = 'online', customer?: string) {
 	const { instanceId, requestCode } = await instanceIdentity();
 	await portal()`update licences set revoked_at = now() where instance_id = ${instanceId} and revoked_at is null`;
-	const by = await issuer;
-	const [{ id: customerId }] = await portal()`
+	const by = await person('issuer');
+	const [{ id: customerId }] = customer
+		? [{ id: customer }]
+		: await portal()`
 		insert into customers (id, name) values (gen_random_uuid(), ${`Online ${Date.now()}-${++n}`}) returning id`;
 	const done = await issueLicence(
 		{
@@ -61,13 +64,14 @@ async function onlineLicence(mode: 'online' | 'offline' = 'online') {
 		},
 		by
 	);
-	if (done.status === 'pending') await approveVersion(done.licenceId, done.version, await approver);
+	if (done.status === 'pending') await approveVersion(done.licenceId, done.version, await person('approver'));
 	return done.licenceId;
 }
 
 const ROUTES: Record<string, (e: never) => Response | Promise<Response>> = {
 	[`http://localhost:4174${ACTIVATE_PATH}`]: POST,
-	[`http://localhost:4174${HEARTBEAT_PATH}`]: BEAT
+	[`http://localhost:4174${HEARTBEAT_PATH}`]: BEAT,
+	[`http://localhost:4174${MOVE_PATH}`]: MOVE
 };
 
 const viaRoute = () =>
@@ -645,7 +649,7 @@ describe('server moves and restores', () => {
 		expect(await sendConfirmation(licenceId, activationId, 'address', await issuer)).toBe(to);
 		const token = await mailedToken(to);
 		expect(await confirmationView(token)).toMatchObject({ kind: 'address', detail: config().APP_URL });
-		expect(await confirm(token, ip)).toBe('address');
+		expect(await confirm(token, ip)).toEqual({ kind: 'address' });
 		await expect(confirm(token, ip)).rejects.toMatchObject({ status: 404 });
 		expect(await confirmationView(token)).toBeNull();
 		const [after] =
@@ -726,7 +730,7 @@ describe('server moves and restores', () => {
 		await sendConfirmation(licenceId, activationId, 'restore', await issuer);
 		const token = await mailedToken(to);
 		expect(await confirmationView(token)).toMatchObject({ kind: 'restore' });
-		expect(await confirm(token, ip)).toBe('restore');
+		expect(await confirm(token, ip)).toEqual({ kind: 'restore' });
 		const promoted = await beat(licenceId, c1.token);
 		expect(readLease(promoted.lease).status).toBe('active');
 		const [a] = await portal()`select clone_until, restore_confirmed_at from activations where id = ${activationId}`;
@@ -865,5 +869,197 @@ describe('server moves and restores', () => {
 		const [a] =
 			await portal()`select app_url, pending_url, clone_until from activations where licence_id = ${licenceId}`;
 		expect(a).toMatchObject({ app_url: before.app_url, pending_url: 'https://thief.example.com', clone_until: null });
+	});
+});
+
+const newServer = () => generateKeyPairSync('ed25519');
+
+async function askMove(licenceId: string, key = newServer(), appUrl = 'https://new.example.com') {
+	const req = await signedBody({ code: undefined, licence_id: licenceId, app_url: appUrl }, key);
+	return { key, answer: await requestMove(req.body, req.signature) };
+}
+
+describe('moving a licence to a new server', () => {
+	it('moves an online licence once the contact confirms, and the old server loses it', async () => {
+		const { licenceId, token: t1 } = await activated();
+		ip = '198.51.100.50';
+		const to = await contactFor(licenceId);
+		const { key, answer } = await askMove(licenceId);
+		expect(answer.sent_to).toBe('the licence contact');
+		const token = await mailedToken(to);
+		expect(await confirmationView(token)).toMatchObject({ kind: 'move', detail: 'https://new.example.com' });
+		const done = await confirm(token, ip);
+		expect(done).toMatchObject({ kind: 'move', code: expect.stringMatching(/^HRMSC1\./) });
+		const newId = instanceIdOf(key.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'));
+		const [moved] = await portal()`select id, instance_id, revoked_at from licences where moved_from = ${licenceId}`;
+		expect(moved).toMatchObject({ instance_id: newId, revoked_at: null });
+		const [old] = await portal()`select revoked_at from licences where id = ${licenceId}`;
+		expect(old.revoked_at).not.toBeNull();
+		const [v] =
+			await portal()`select status, requested_by, decided_by, payload from licence_versions where licence_id = ${moved.id}`;
+		const [was] = await portal()`
+			select payload from licence_versions where licence_id = ${licenceId} and status = 'signed' order by version desc limit 1`;
+		expect(v).toMatchObject({ status: 'signed', requested_by: null, decided_by: null });
+		expect(v.payload).toMatchObject({
+			id: moved.id,
+			version: 1,
+			instance_id: newId,
+			seats: was.payload.seats,
+			expires_at: was.payload.expires_at,
+			kind: was.payload.kind,
+			mode: 'online'
+		});
+		const req = await signedBody({ code: done.code, app_url: 'https://new.example.com' }, key);
+		const lease = readLease((await activate(req.body, req.signature)).lease);
+		expect(lease).toMatchObject({ licence_id: moved.id, instance_id: newId, status: 'active' });
+		expect(readLease((await beat(licenceId, t1)).lease).status).toBe('revoked');
+		await expect(confirm(token, ip)).rejects.toMatchObject({ status: 404 });
+		const acts = await portal()`select action from audit where target in (${licenceId}, ${moved.id}) order by id`;
+		expect(acts.map((r) => r.action)).toEqual(
+			expect.arrayContaining(['licence.confirmation_sent', 'licence.sign', 'licence.revoke', 'licence.confirmed'])
+		);
+	});
+
+	it('refuses a move without a contact, from the same server, for an offline licence, unsigned, revoked, or again within the hour', async () => {
+		const { licenceId } = await activated();
+		ip = '198.51.100.51';
+		await expect(askMove(licenceId)).rejects.toMatchObject({ code: 'no_contact' });
+		const to = await contactFor(licenceId);
+		const same = await signedBody({ code: undefined, licence_id: licenceId });
+		await expect(requestMove(same.body, same.signature)).rejects.toMatchObject({ code: 'same_install' });
+		const forged = await signedBody({ code: undefined, licence_id: licenceId }, newServer());
+		await expect(requestMove(forged.body, 'A'.repeat(86))).rejects.toMatchObject({ status: 401 });
+		await askMove(licenceId);
+		await mailedToken(to);
+		await expect(askMove(licenceId)).rejects.toMatchObject({ status: 429, code: 'move_pending' });
+		await expect(askMove(crypto.randomUUID())).rejects.toMatchObject({ status: 404 });
+		const offline = await onlineLicence('offline');
+		await contactFor(offline);
+		await expect(askMove(offline)).rejects.toMatchObject({ code: 'not_online' });
+		await revokeLicence(offline, await issuer);
+		await expect(askMove(offline)).rejects.toMatchObject({ status: 404 });
+	});
+
+	it('allows four moves a year per customer, then asks for the vendor and changes nothing', async () => {
+		let { licenceId } = await activated();
+		ip = '198.51.100.52';
+		const to = await contactFor(licenceId);
+		for (let i = 0; i < 4; i++) {
+			await askMove(licenceId);
+			await confirm(await mailedToken(to), ip);
+			[{ id: licenceId }] = await portal()<{ id: string }[]>`select id from licences where moved_from = ${licenceId}`;
+		}
+		await expect(askMove(licenceId)).rejects.toMatchObject({ status: 409, code: 'move_limit' });
+		const [l] = await portal()`select revoked_at from licences where id = ${licenceId}`;
+		expect(l.revoked_at).toBeNull();
+	});
+
+	it('counts the yearly limit across licences confirmed at the same time', async () => {
+		let { licenceId } = await activated();
+		ip = '198.51.100.54';
+		const to = await contactFor(licenceId);
+		const [{ customer_id: customer }] = await portal()`select customer_id from licences where id = ${licenceId}`;
+		for (let i = 0; i < 3; i++) {
+			await askMove(licenceId);
+			await confirm(await mailedToken(to), ip);
+			[{ id: licenceId }] = await portal()<{ id: string }[]>`select id from licences where moved_from = ${licenceId}`;
+		}
+		const other = await onlineLicence('online', customer);
+		await askMove(licenceId);
+		const first = await mailedToken(to);
+		await askMove(other);
+		const second = await mailedToken(to);
+		const results = await Promise.allSettled([confirm(first, ip), confirm(second, ip)]);
+		expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+		expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { code: 'move_limit' } });
+		const [{ n }] = await portal()`
+			select count(*)::int as n from licences where customer_id = ${customer} and moved_from is not null`;
+		expect(n).toBe(4);
+	});
+
+	it('refuses before mailing when the new server already has a licence, and on confirm once the licence expired', async () => {
+		const { licenceId } = await activated();
+		ip = '198.51.100.55';
+		const to = await contactFor(licenceId);
+		const { key } = await askMove(licenceId);
+		await confirm(await mailedToken(to), ip);
+		const [{ id: moved }] = await portal()<{ id: string }[]>`select id from licences where moved_from = ${licenceId}`;
+		const again = await onlineLicence();
+		await contactFor(again);
+		const sent = await portal()`select count(*)::int as n from confirmations where licence_id = ${again}`;
+		await expect(askMove(again, key)).rejects.toMatchObject({ code: 'install_has_licence' });
+		expect(await portal()`select count(*)::int as n from confirmations where licence_id = ${again}`).toEqual(sent);
+		const contact = await contactFor(moved);
+		await askMove(moved);
+		const token = await mailedToken(contact);
+		const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 365 * 86_400_000);
+		try {
+			await expect(confirm(token, ip)).rejects.toMatchObject({ code: 'licence_expired' });
+		} finally {
+			later.mockRestore();
+		}
+	});
+
+	it('keeps the first link working after a later request, and only one of them moves the licence', async () => {
+		const { licenceId } = await activated();
+		ip = '198.51.100.56';
+		const to = await contactFor(licenceId);
+		await askMove(licenceId);
+		const first = await mailedToken(to);
+		await portal()`update confirmations set created_at = created_at - interval '2 hours' where licence_id = ${licenceId}`;
+		await askMove(licenceId, newServer(), 'https://other.example.com');
+		const second = await mailedToken(to);
+		expect(await confirmationView(first)).toMatchObject({ kind: 'move', detail: 'https://new.example.com' });
+		await confirm(first, ip);
+		expect(await confirmationView(second)).toBeNull();
+		await expect(confirm(second, ip)).rejects.toMatchObject({ status: 409 });
+		const moved = await portal()`select id from licences where moved_from = ${licenceId}`;
+		expect(moved).toHaveLength(1);
+	});
+
+	it('confirms a move while the contact changes without a deadlock', async () => {
+		const { licenceId } = await activated();
+		ip = '198.51.100.57';
+		const to = await contactFor(licenceId);
+		await askMove(licenceId);
+		const token = await mailedToken(to);
+		const [{ customer_id: customer }] = await portal()`select customer_id from licences where id = ${licenceId}`;
+		const results = await Promise.allSettled([
+			confirm(token, ip),
+			setCustomerContact(customer, `new${++n}@customer.test`, await issuer)
+		]);
+		for (const r of results) if (r.status === 'rejected') expect(r.reason).toMatchObject({ code: 'confirm_invalid' });
+	});
+
+	it('lets the owner ask from Settings and shows why the portal refused', async () => {
+		const { licenceId } = await activated();
+		ip = '198.51.100.53';
+		await contactFor(licenceId);
+		const t = await createTenant('mov');
+		await withTenant(systemCtx(t.id), (tx) => seedTenant(tx, t.id, TEST_LOCALE));
+		const u = await createUser();
+		const id = await withTenant(systemCtx(t.id), (tx) => addMember(tx, t.id, u.id, ['owner']));
+		const locals = {
+			user: { userId: u.id, sessionId: 's', totpEnabled: false },
+			tenant: { id: t.id, slug: t.slug, name: t.slug },
+			membership: { id, status: 'active' },
+			access: await loadAccess(t.id, { id, status: 'active', employeeId: null }),
+			requestId: 'r1'
+		};
+		const run = actions.move as (e: unknown) => Promise<unknown>;
+		const form = (v: string) => {
+			const body = new FormData();
+			body.set('licence', v);
+			return { request: new Request('http://x', { method: 'POST', body }), locals };
+		};
+		const spy = viaRoute();
+		try {
+			expect(await run(form('not-an-id'))).toMatchObject({ status: 400 });
+			expect(await run(form(licenceId))).toMatchObject({
+				data: { message: 'This licence is already on this server.' }
+			});
+		} finally {
+			spy.mockRestore();
+		}
 	});
 });

@@ -221,7 +221,7 @@ export async function dbClockSkew(tx: PortalTx) {
 	return Math.abs(Date.now() - Number(ms));
 }
 
-async function signVersion(tx: PortalTx, versionId: string, signer: Staff) {
+async function signVersion(tx: PortalTx, versionId: string, signer: Staff | null) {
 	const signers = licenceSigners();
 	await tx.execute(sql`select pg_advisory_xact_lock(hashtext('portal-sign'))`);
 	const skew = await dbClockSkew(tx);
@@ -231,16 +231,18 @@ async function signVersion(tx: PortalTx, versionId: string, signer: Staff) {
 			`The portal clock is ${Math.round(skew / 1000)} seconds away from the database clock. Fix NTP before signing.`,
 			503
 		);
-	const [{ n }] = await tx
-		.select({ n: sql<number>`count(*)::int` })
-		.from(licenceVersions)
-		.where(
-			and(
-				eq(licenceVersions.decidedBy, signer.id),
-				eq(licenceVersions.status, 'signed'),
-				gt(licenceVersions.decidedAt, sql`now() - interval '1 hour'`)
-			)
-		);
+	const [{ n }] = signer
+		? await tx
+				.select({ n: sql<number>`count(*)::int` })
+				.from(licenceVersions)
+				.where(
+					and(
+						eq(licenceVersions.decidedBy, signer.id),
+						eq(licenceVersions.status, 'signed'),
+						gt(licenceVersions.decidedAt, sql`now() - interval '1 hour'`)
+					)
+				)
+		: [{ n: 0 }];
 	if (n >= SIGNS_PER_HOUR)
 		throw new AppError('sign_limit', `You can sign at most ${SIGNS_PER_HOUR} licences an hour. Try again later.`, 429);
 	const [row] = await tx
@@ -265,9 +267,9 @@ async function signVersion(tx: PortalTx, versionId: string, signer: Staff) {
 	const documentHash = sha256(document);
 	await tx
 		.update(licenceVersions)
-		.set({ status: 'signed', payload, document, documentHash, decidedBy: signer.id, decidedAt: new Date() })
+		.set({ status: 'signed', payload, document, documentHash, decidedBy: signer?.id ?? null, decidedAt: new Date() })
 		.where(eq(licenceVersions.id, versionId));
-	await record(tx, signer.id, 'licence.sign', payload.id, {
+	await record(tx, signer?.id ?? null, 'licence.sign', payload.id, {
 		version: payload.version,
 		hash: documentHash,
 		kids: signers.map((s) => s.kid)
@@ -424,13 +426,107 @@ export async function revokeLicence(id: string, actor: Staff) {
 	requireRole(actor, ['issuer', 'approver'], 'Only issuers and approvers can revoke licences.');
 	await inTx(async (tx) => {
 		await lockLicence(tx, id);
-		await tx.update(licences).set({ revokedAt: new Date() }).where(eq(licences.id, id));
-		await tx
-			.update(licenceVersions)
-			.set({ status: 'rejected', decidedBy: actor.id, decidedAt: new Date() })
-			.where(and(eq(licenceVersions.licenceId, id), eq(licenceVersions.status, 'pending')));
-		await record(tx, actor.id, 'licence.revoke', id);
+		await revokeIn(tx, id, actor.id);
 	});
+}
+
+async function revokeIn(tx: PortalTx, id: string, actorId: string | null, meta: Record<string, unknown> = {}) {
+	await tx.update(licences).set({ revokedAt: new Date() }).where(eq(licences.id, id));
+	await tx
+		.update(licenceVersions)
+		.set({ status: 'rejected', decidedBy: actorId, decidedAt: new Date() })
+		.where(and(eq(licenceVersions.licenceId, id), eq(licenceVersions.status, 'pending')));
+	await record(tx, actorId, 'licence.revoke', id, meta);
+}
+
+export const MOVES_PER_YEAR = 4;
+
+const withoutClockReset = ({ clock_reset_at: _, ...rest }: Licence): Licence => rest;
+
+export async function lockCustomerOf(tx: PortalTx, licenceId: string) {
+	if (!isUuid(licenceId)) throw licenceNotFound();
+	const [row] = await tx
+		.select({ id: customers.id, name: customers.name, contact: customers.contact })
+		.from(customers)
+		.innerJoin(licences, eq(licences.customerId, customers.id))
+		.where(eq(licences.id, licenceId))
+		.for('no key update', { of: customers });
+	if (!row) throw licenceNotFound();
+	return row;
+}
+
+export async function checkMove(tx: PortalTx, licence: typeof licences.$inferSelect, instanceId: string) {
+	const [current] = await tx
+		.select({ payload: licenceVersions.payload })
+		.from(licenceVersions)
+		.where(and(eq(licenceVersions.licenceId, licence.id), eq(licenceVersions.status, 'signed')))
+		.orderBy(desc(licenceVersions.version))
+		.limit(1);
+	if (current?.payload.mode !== 'online')
+		throw conflict('not_online', 'Only an online licence can move by itself. Ask your vendor.');
+	if (licence.instanceId === instanceId) throw conflict('same_install', 'This licence is already on this server.');
+	if (current.payload.expires_at && Date.parse(current.payload.expires_at) <= Date.now())
+		throw conflict('licence_expired', 'This licence has expired. Ask your vendor to renew it.');
+	const [taken] = await tx
+		.select({ id: licences.id })
+		.from(licences)
+		.where(
+			and(
+				eq(licences.instanceId, instanceId),
+				eq(licences.scope, licence.scope),
+				sql`coalesce(${licences.tenantId}::text, '') = ${licence.tenantId ?? ''}`,
+				isNull(licences.revokedAt)
+			)
+		);
+	if (taken) throw conflict('install_has_licence', 'That server already has a live licence. Ask your vendor.');
+	if (current.payload.kind !== 'sandbox') {
+		const [{ n }] = await tx.execute<{ n: number }>(sql`
+			select count(*)::int as n from ${licences} l
+			join ${licenceVersions} v on v.licence_id = l.id and v.version = 1
+			where l.customer_id = ${licence.customerId} and l.moved_from is not null
+				and l.created_at > now() - interval '365 days' and v.payload->>'kind' <> 'sandbox'`);
+		if (n >= MOVES_PER_YEAR)
+			throw conflict(
+				'move_limit',
+				`This customer's licences moved ${MOVES_PER_YEAR} times in the last year. Ask your vendor to move it.`
+			);
+	}
+	return current.payload;
+}
+
+export async function moveLicence(tx: PortalTx, id: string, instanceId: string) {
+	await lockCustomerOf(tx, id);
+	const { licence } = await lockLicence(tx, id);
+	const payload = await checkMove(tx, licence, instanceId);
+	const movedId = randomUUID();
+	const versionId = randomUUID();
+	try {
+		await tx.insert(licences).values({
+			id: movedId,
+			customerId: licence.customerId,
+			scope: licence.scope,
+			instanceId,
+			tenantId: licence.tenantId,
+			movedFrom: id
+		});
+	} catch (err) {
+		if (pgCode(err) === UNIQUE_VIOLATION)
+			throw conflict('install_has_licence', 'That server already has a live licence. Ask your vendor.');
+		throw err;
+	}
+	await tx.insert(licenceVersions).values({
+		id: versionId,
+		licenceId: movedId,
+		version: 1,
+		status: 'pending',
+		payload: { ...withoutClockReset(payload), id: movedId, version: 1, instance_id: instanceId },
+		needsApproval: false,
+		requestedBy: null
+	});
+	await record(tx, null, 'licence.request', movedId, { version: 1, moved_from: id });
+	await signVersion(tx, versionId, null);
+	await revokeIn(tx, id, null, { moved_to: movedId });
+	return movedId;
 }
 
 export async function downloadLicence(id: string, version: number, actor: Staff) {
@@ -499,13 +595,13 @@ export async function licenceDetail(id: string) {
 			needsApproval: licenceVersions.needsApproval,
 			documentHash: licenceVersions.documentHash,
 			requestedBy: licenceVersions.requestedBy,
-			requester: requester.name,
+			requester: sql<string>`coalesce(${requester.name}, 'the licence contact')`,
 			requestedAt: licenceVersions.requestedAt,
 			decider: decider.name,
 			decidedAt: licenceVersions.decidedAt
 		})
 		.from(licenceVersions)
-		.innerJoin(requester, eq(requester.id, licenceVersions.requestedBy))
+		.leftJoin(requester, eq(requester.id, licenceVersions.requestedBy))
 		.leftJoin(decider, eq(decider.id, licenceVersions.decidedBy))
 		.where(eq(licenceVersions.licenceId, id))
 		.orderBy(desc(licenceVersions.version));

@@ -7,7 +7,8 @@ export const load: PageServerLoad = async ({ params }) => ({ confirmation: await
 export const actions: Actions = {
 	default: async ({ params, getClientAddress, locals }) => {
 		try {
-			return { confirmed: await confirm(params.token, getClientAddress()) };
+			const done = await confirm(params.token, getClientAddress());
+			return { confirmed: done.kind, code: done.code ?? null };
 		} catch (err) {
 			return actionError(err, locals.requestId);
 		}

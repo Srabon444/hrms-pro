@@ -57,6 +57,13 @@
       "when": 1796137964169,
       "tag": "0007_activation_restored_at",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796140820523,
+      "tag": "0008_licence_moves",
+      "breakpoints": true
     }
   ]
 }
