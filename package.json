@@ -18,6 +18,7 @@
 		"test": "vitest run --project unit",
 		"test:int": "vitest run --project integration",
 		"test:e2e": "playwright test",
+		"manual:pdf": "node scripts/manual-pdf.mjs",
 		"test:all": "npm run test && npm run test:int && npm run test:e2e",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "tsx src/cli.ts migrate",

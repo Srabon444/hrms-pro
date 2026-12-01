@@ -14,6 +14,8 @@ Vitest · Playwright · Docker.
 
 <p align="center"><a href="https://srabon444.github.io/hrms-pro/"><b>System design</b></a>: architecture, data model, business requirements and functional spec</p>
 
+<p align="center"><a href="https://srabon444.github.io/hrms-pro/manual.html"><b>User manual</b></a> (<a href="https://srabon444.github.io/hrms-pro/hrms-pro-manual.pdf">PDF</a>): production and local setup, and every module for each role</p>
+
 ## Screenshots
 
 <table>
