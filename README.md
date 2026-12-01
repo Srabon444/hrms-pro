@@ -302,7 +302,9 @@ Vitest · Playwright · Docker.
   offline, perpetual and large licences need a second person to sign. Online licences are activated with a
   one-time code: the install signs the request with its key and gets a signed lease, renewed by an hourly heartbeat
   that also spots a copied server or a new address, which the customer's contact confirms by email; the contact
-  can also move a licence to a new server. See RUNBOOK "Licence portal".
+  can also move a licence to a new server. A staging copy takes a new identity with `licence-rebind --new-identity`
+  and runs on a sandbox licence; portal calls can go through `HTTPS_PROXY`. See RUNBOOK "Licence portal" and
+  "Backup and restore".
 - **Tested.** 1,000+ unit, integration and end-to-end tests run against real Postgres, Redis and MinIO; a shared leak
   helper checks that reads stay inside each viewer's scope and tenant.
 

@@ -6,9 +6,9 @@ import { SUITES, suiteAllows, suiteOfPath } from '../rbac/suites';
 import { RELEASED_ON } from '../version';
 import { authPool, ownerPool } from './db';
 import { pgCode } from './db/errors';
-import { licenceLeases, licenceRevokedKids, licences, platformAudit, tenants } from './db/schema';
+import { instance, licenceLeases, licenceRevokedKids, licences, platformAudit, tenants } from './db/schema';
 import { AppError } from './errors';
-import { instanceKey } from './instance';
+import { instanceKey, newIdentity } from './instance';
 import { licenceKeys, type KeyClass } from './licence-keys';
 import { LOCK } from './locks';
 import type { Tx } from './tenancy';
@@ -617,6 +617,8 @@ export async function installLicence(raw: string, actorUserId: string | null, op
 		throw invalid(`This licence starts on ${day(l.starts_at)}. Install it on or after that day.`);
 	const result = await authPool().db.transaction(async (tx) => {
 		await tx.execute(sql`select pg_advisory_xact_lock(hashtext('licence-install'))`);
+		const [me] = await tx.select({ instanceId: instance.instanceId }).from(instance);
+		if (me?.instanceId !== l.instance_id) throw invalid('This licence is for another installation.');
 		if (l.tenant_id) {
 			const [t] = await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, l.tenant_id));
 			if (!t) throw invalid('This licence is for an organisation that does not exist here.');
@@ -739,4 +741,35 @@ export async function licenceFromForm(form: FormData): Promise<string> {
 	}
 	const text = form.get('licence');
 	return typeof text === 'string' ? text : '';
+}
+
+export async function rebindNewIdentity(confirmId: string) {
+	const fresh = newIdentity();
+	const from = await ownerPool().db.transaction(async (tx) => {
+		await tx.execute(sql`select pg_advisory_xact_lock(hashtext('licence-install'))`);
+		const [row] = await tx.select({ instanceId: instance.instanceId }).from(instance).for('update');
+		if (!row) throw new AppError('not_found', 'This installation has no identity yet. Run the migrate command.', 404);
+		if (row.instanceId !== confirmId)
+			throw new AppError(
+				'confirm_mismatch',
+				'That is not the instance id of this installation. Run licence-info and pass the id it shows.',
+				409
+			);
+		await tx.update(instance).set(fresh);
+		await tx.delete(licenceLeases);
+		const removed = await tx
+			.update(licences)
+			.set({ removedAt: new Date() })
+			.where(isNull(licences.removedAt))
+			.returning({ id: licences.licenceId });
+		await tx.insert(platformAudit).values({
+			actorUserId: null,
+			action: 'licence.rebind',
+			target: fresh.instanceId,
+			meta: { from: row.instanceId, removed: removed.map((r) => r.id) }
+		});
+		return row.instanceId;
+	});
+	bustLicences();
+	return { from, to: fresh.instanceId };
 }
