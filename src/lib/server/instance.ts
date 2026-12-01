@@ -48,18 +48,21 @@ function derive(blob: string) {
 	}
 }
 
-export async function ensureInstance(): Promise<void> {
-	if ((await ownerPool().db.select({ id: instance.id }).from(instance)).length) return;
+export function newIdentity() {
 	const { privateKey } = generateKeyPairSync('ed25519');
 	const publicKey = spki(privateKey);
+	return {
+		instanceId: instanceIdOf(publicKey),
+		publicKey,
+		privateKey: encrypt(privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), undefined, AAD)
+	};
+}
+
+export async function ensureInstance(): Promise<void> {
+	if ((await ownerPool().db.select({ id: instance.id }).from(instance)).length) return;
 	await ownerPool()
 		.db.insert(instance)
-		.values({
-			id: 1,
-			instanceId: instanceIdOf(publicKey),
-			publicKey,
-			privateKey: encrypt(privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), undefined, AAD)
-		})
+		.values({ id: 1, ...newIdentity() })
 		.onConflictDoNothing();
 }
 
