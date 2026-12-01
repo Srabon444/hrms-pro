@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { checkUrl, isPublicAddress, publicLookup, safeFetch } from './safe-fetch';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { checkUrl, isPublicAddress, publicLookup, SAFE_FETCH_TIMEOUT_MS, safeFetch } from './safe-fetch';
 
 describe('isPublicAddress', () => {
 	it.each([
@@ -75,5 +77,71 @@ describe('checkUrl', () => {
 		await expect(safeFetch('https://10.1.1.1/hook', { method: 'POST', headers: {}, body: '{}' })).rejects.toThrow(
 			'public internet'
 		);
+	});
+});
+
+describe('HTTPS_PROXY', () => {
+	const post = { method: 'POST' as const, headers: {}, body: '{}' };
+	afterEach(() => vi.unstubAllEnvs());
+
+	async function proxy(answer: number, hang = false) {
+		const seen: { url?: string; auth?: string }[] = [];
+		const server = createServer();
+		server.on('connect', (req, socket) => {
+			seen.push({ url: req.url, auth: req.headers['proxy-authorization'] });
+			if (hang) socket.write(`HTTP/1.1 ${answer} OK\r\n\r\n`);
+			else socket.end(`HTTP/1.1 ${answer} No\r\n\r\n`);
+		});
+		await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+		return { seen, port: (server.address() as AddressInfo).port, close: () => server.close() };
+	}
+
+	it('tunnels to the checked address through the proxy, with its credentials', async () => {
+		const p = await proxy(403);
+		try {
+			vi.stubEnv('HTTPS_PROXY', `http://ops:s%40cret@127.0.0.1:${p.port}`);
+			await expect(safeFetch('https://1.1.1.1/hook', post)).rejects.toThrow('outbound proxy refused');
+			expect(p.seen).toEqual([{ url: '1.1.1.1:443', auth: `Basic ${Buffer.from('ops:s@cret').toString('base64')}` }]);
+		} finally {
+			p.close();
+		}
+	});
+
+	it('sends a password-only proxy credential', async () => {
+		const p = await proxy(403);
+		try {
+			vi.stubEnv('HTTPS_PROXY', `http://:pw@127.0.0.1:${p.port}`);
+			await expect(safeFetch('https://1.1.1.1/hook', post)).rejects.toThrow('outbound proxy refused');
+			expect(p.seen[0].auth).toBe(`Basic ${Buffer.from(':pw').toString('base64')}`);
+		} finally {
+			p.close();
+		}
+	});
+
+	it('gives up when the tunnel opens but the server never answers', { timeout: 15_000 }, async () => {
+		const p = await proxy(200, true);
+		try {
+			vi.stubEnv('HTTPS_PROXY', `http://127.0.0.1:${p.port}`);
+			const started = Date.now();
+			await expect(safeFetch('https://1.1.1.1/hook', post)).rejects.toThrow();
+			expect(Date.now() - started).toBeLessThan(SAFE_FETCH_TIMEOUT_MS + 2000);
+		} finally {
+			p.close();
+		}
+	});
+
+	it('refuses a private target without asking the proxy, and an unknown proxy scheme', async () => {
+		const p = await proxy(200);
+		try {
+			vi.stubEnv('HTTPS_PROXY', `http://127.0.0.1:${p.port}`);
+			await expect(safeFetch('https://10.1.1.1/hook', post)).rejects.toThrow('public internet');
+			expect(p.seen).toEqual([]);
+			vi.stubEnv('HTTPS_PROXY', `http://u:%zz@127.0.0.1:${p.port}`);
+			await expect(safeFetch('https://1.1.1.1/hook', post)).rejects.toThrow('badly encoded');
+			vi.stubEnv('HTTPS_PROXY', 'socks5://127.0.0.1:1080');
+			await expect(safeFetch('https://1.1.1.1/hook', post)).rejects.toThrow('HTTPS_PROXY must be');
+		} finally {
+			p.close();
+		}
 	});
 });
