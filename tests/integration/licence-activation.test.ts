@@ -4,7 +4,15 @@ import { ACTIVATE_PATH, HEARTBEAT_PATH, MOVE_PATH } from '../../src/lib/server/a
 import { config } from '../../src/lib/server/config';
 import { closePools, ownerPool } from '../../src/lib/server/db';
 import { instanceIdentity, instanceIdOf, instanceSigner } from '../../src/lib/server/instance';
-import { entitlements, readLease, readLicence, syncRevokedKids } from '../../src/lib/server/licence';
+import {
+	bustLicences,
+	entitlements,
+	installLicence,
+	readLease,
+	readLicence,
+	rebindNewIdentity,
+	syncRevokedKids
+} from '../../src/lib/server/licence';
 import { activateLicence, heartbeatLeases, leaseSummary, storeLease } from '../../src/lib/server/licence-online';
 import { activate, createActivationCode, heartbeat } from '../../src/lib/server/portal/activations';
 import { confirm, confirmationView, requestMove, sendConfirmation } from '../../src/lib/server/portal/confirmations';
@@ -1060,6 +1068,44 @@ describe('moving a licence to a new server', () => {
 			});
 		} finally {
 			spy.mockRestore();
+		}
+	});
+});
+
+describe('staging copy with a new identity', () => {
+	it('needs the current id, then swaps the key and drops the lease and installed licences', async () => {
+		await installTestLicence();
+		const stray = crypto.randomUUID();
+		await app()`insert into licence_leases (licence_id, seq, document, token) values (${stray}, 1, 'x', 'x')`;
+		const [was] = await app()`select instance_id, public_key, private_key from instance`;
+		const leases = await app()`select * from licence_leases`;
+		const live = await app()<{ id: string }[]>`select id from licences where removed_at is null`;
+		expect(live.length).toBeGreaterThan(0);
+		expect(leases.length).toBeGreaterThan(0);
+		try {
+			await expect(rebindNewIdentity(crypto.randomUUID())).rejects.toMatchObject({ code: 'confirm_mismatch' });
+			expect((await instanceIdentity()).instanceId).toBe(was.instance_id);
+			const { from, to } = await rebindNewIdentity(was.instance_id);
+			expect(from).toBe(was.instance_id);
+			expect(to).not.toBe(was.instance_id);
+			const me = await instanceSigner();
+			expect(me.instanceId).toBe(to);
+			expect(instanceIdOf(me.publicKey)).toBe(to);
+			expect(await app()`select 1 from licence_leases`).toHaveLength(0);
+			expect(await app()`select 1 from licences where removed_at is null`).toHaveLength(0);
+			await expect(installLicence(signTest(testLicence(was.instance_id)), null)).rejects.toThrow(
+				'another installation'
+			);
+			expect(await app()`select 1 from licences where removed_at is null`).toHaveLength(0);
+			const [audit] = await app()`
+				select meta from platform_audit where action = 'licence.rebind' and target = ${to}`;
+			expect(audit.meta).toMatchObject({ from: was.instance_id });
+		} finally {
+			await app()`update instance set instance_id = ${was.instance_id}, public_key = ${was.public_key}, private_key = ${was.private_key}`;
+			for (const l of leases) await app()`insert into licence_leases ${app()(l)} on conflict do nothing`;
+			if (live.length) await app()`update licences set removed_at = null where id in ${app()(live.map((l) => l.id))}`;
+			await app()`delete from licence_leases where licence_id = ${stray}`;
+			bustLicences();
 		}
 	});
 });

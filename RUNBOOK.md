@@ -61,6 +61,7 @@ variable.
 | `AI_DEADLINE_MS` `AI_CALL_TIMEOUT_MS` `RL_AI_*` | Whole-request deadline, per-model call timeout and AI rate limits.                   |
 | `RL_AI_OCR_PER_USER_MIN`                     | File reads (receipt, CV, document) per person per minute. Default 10.            |
 | `AI_FAKE`                                    | Deterministic fake provider for tests. Needs `TEST_MODE`; refused in production.         |
+| `HTTPS_PROXY`                                | Optional `http://` or `https://` proxy (user and password allowed) for calls to the licence portal and webhooks. The target is checked and resolved here first and the proxy is asked to connect to that public address; TLS is checked end to end. |
 
 Business settings (leave, attendance, payroll, tax, meals, letters) live per tenant in the app under Settings, not in
 the environment.
@@ -88,7 +89,8 @@ The platform page shows the same under "This installation". If someone edits the
 or `APP_ENC_KEYS` no longer holds the key that encrypted it, the command fails and the page shows "The installation
 identity does not match its key." instead of the code; the rest of the platform page keeps working. Restoring a
 backup keeps the identity; a fresh database, or a backup taken before this release, gets a new one. Losing
-`APP_ENC_KEYS` loses the identity key, so back it up with the database.
+`APP_ENC_KEYS` loses the identity key, so back it up with the database. A copy that must not share production's
+licence (staging) takes a new identity with `licence-rebind --new-identity` (see Backup and restore).
 
 ## Licence
 
@@ -656,6 +658,29 @@ mc mirror local/hrms ./hrms-files      # MinIO bucket (configure `mc alias set l
 
 Back up Postgres and the MinIO bucket together; files are referenced by key from the database. Redis holds only queues, counters, a
 session cache and in-progress sign-ins: losing it drops unsent mail jobs and half-finished logins, never records.
+
+Restoring production onto the same server (old server gone): restore the database and bucket with the same
+`APP_ENC_KEYS`, run `migrate`, start the app. The installation keeps its identity and licences. An online licence's
+next heartbeat sends an older token, so the portal treats it as a copy for up to 48 hours (see Licence); ask the
+vendor for a restore confirmation email to take over at once.
+
+Restoring onto a new server or a fresh database: the identity changes (fresh database) or stays (restored database,
+new machine). With a new identity use "Move a licence to this server" (see Licence); with a kept identity and a new
+`APP_URL`, confirm the new address.
+
+Staging refresh (a copy of production for testing): restore the production dump into the staging database with
+production's `APP_ENC_KEYS` (encrypted fields and the identity key need them), then, before the staging app or worker
+starts (a running process keeps the old identity until restarted):
+
+```bash
+npm run cli -- licence-info                                            # note the instance id (still production's)
+npm run cli -- licence-rebind --new-identity --confirm <that instance id>
+```
+
+This gives the copy its own key pair, removes the copied licences and the online lease (so staging never presents
+production's token), and prints the new request code. Ask the vendor for a `sandbox` licence for that code and install
+it. Production keeps working; sandbox licences never count against moves. Running it on production by mistake takes
+production off its licence until the vendor moves it back, which is why it needs the current id.
 
 ## Rotating secrets
 

@@ -1,6 +1,8 @@
 import { lookup, type LookupAddress } from 'node:dns';
+import { request as httpRequest } from 'node:http';
 import { request } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
+import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 import { AppError } from './errors';
 
 export const SAFE_FETCH_TIMEOUT_MS = 5000;
@@ -90,24 +92,93 @@ export const publicLookup: LookupFunction = (hostname, options, callback) => {
 
 export type SafeResponse = { status: number; body: string };
 
+function proxyUrl() {
+	const raw = process.env.HTTPS_PROXY || process.env.https_proxy;
+	if (!raw) return null;
+	const url = URL.parse(raw);
+	if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:'))
+		throw new AppError('bad_proxy', 'HTTPS_PROXY must be an http:// or https:// address.', 500);
+	return url;
+}
+
+function proxyPart(part: string) {
+	try {
+		return decodeURIComponent(part);
+	} catch {
+		throw new AppError('bad_proxy', 'HTTPS_PROXY has a badly encoded user name or password.', 500);
+	}
+}
+
+const publicAddress = (host: string) =>
+	new Promise<string>((resolve, reject) =>
+		isIP(host)
+			? resolve(host)
+			: publicLookup(host, { all: true }, (err, found) => {
+					if (err) return reject(err);
+					const all = found as unknown as LookupAddress[];
+					resolve((all.find((a) => a.family === 4) ?? all[0]).address);
+				})
+	);
+
+async function tunnel(proxy: URL, host: string, signal: AbortSignal): Promise<TLSSocket> {
+	const ip = await publicAddress(host);
+	const target = `${isIP(ip) === 6 ? `[${ip}]` : ip}:443`;
+	const auth =
+		proxy.username || proxy.password
+			? {
+					'proxy-authorization': `Basic ${Buffer.from(`${proxyPart(proxy.username)}:${proxyPart(proxy.password)}`).toString('base64')}`
+				}
+			: {};
+	return new Promise((resolve, reject) => {
+		const req = (proxy.protocol === 'https:' ? request : httpRequest)({
+			host: proxy.hostname.replace(/^\[|\]$/g, ''),
+			port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80),
+			method: 'CONNECT',
+			path: target,
+			headers: { host: target, ...auth },
+			agent: false,
+			signal
+		});
+		req.on('connect', (res, socket) => {
+			if (res.statusCode !== 200) {
+				socket.destroy();
+				return reject(new AppError('proxy_refused', 'The outbound proxy refused the connection.', 502));
+			}
+			const tls = tlsConnect({ socket, host, servername: isIP(host) ? undefined : host });
+			const stop = () => tls.destroy(signal.reason);
+			signal.addEventListener('abort', stop, { once: true });
+			tls.once('secureConnect', () => {
+				signal.removeEventListener('abort', stop);
+				resolve(tls);
+			});
+			tls.once('error', reject);
+		});
+		req.on('error', reject);
+		req.end();
+	});
+}
+
 export async function safeFetch(
 	raw: string,
 	init: { method: 'POST'; headers: Record<string, string>; body: string }
 ): Promise<SafeResponse> {
 	const url = checkUrl(raw);
+	const host = url.hostname.replace(/^\[|\]$/g, '');
 	const body = Buffer.from(init.body, 'utf8');
+	const signal = AbortSignal.timeout(SAFE_FETCH_TIMEOUT_MS);
+	const proxy = proxyUrl();
+	const socket = proxy ? await tunnel(proxy, host, signal) : null;
 	return new Promise((resolve, reject) => {
 		const req = request(
 			{
-				host: url.hostname.replace(/^\[|\]$/g, ''),
-				servername: isIP(url.hostname.replace(/^\[|\]$/g, '')) ? undefined : url.hostname,
+				host,
+				servername: isIP(host) ? undefined : url.hostname,
 				port: 443,
 				path: `${url.pathname}${url.search}`,
 				method: init.method,
 				headers: { ...init.headers, 'content-length': String(body.length) },
-				lookup: publicLookup,
-				agent: false,
-				signal: AbortSignal.timeout(SAFE_FETCH_TIMEOUT_MS)
+				...(socket ? { createConnection: () => socket } : { lookup: publicLookup, agent: false }),
+				signal
 			},
 			(res) => {
 				const chunks: Buffer[] = [];

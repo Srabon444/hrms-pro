@@ -13,6 +13,7 @@ import {
 	installLicence,
 	licenceSchema,
 	readLicence,
+	rebindNewIdentity,
 	signLicence
 } from './lib/server/licence';
 import { testKeysLoaded } from './lib/server/licence-test-hook';
@@ -110,6 +111,17 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
 	async 'licence-move'([id]) {
 		if (!id) throw new Error('usage: licence-move <licence id>');
 		console.error(`confirmation email sent to ${await requestLicenceMove(id)}; then run licence-activate <code>`);
+	},
+
+	async 'licence-rebind'(args) {
+		const confirmId = flag(args, 'confirm');
+		if (!args.includes('--new-identity') || !confirmId)
+			throw new Error('usage: licence-rebind --new-identity --confirm <current instance id>');
+		const { from } = await rebindNewIdentity(confirmId);
+		const me = await instanceIdentity();
+		process.stdout.write(
+			`old instance id: ${from}\nnew instance id: ${me.instanceId}\nrequest code: ${me.requestCode}\nInstalled licences and the online lease were removed. Restart the app and the worker, then ask your vendor for a sandbox licence with this request code.\n`
+		);
 	},
 
 	async 'licence-issue'(args) {
