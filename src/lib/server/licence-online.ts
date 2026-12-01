@@ -1,10 +1,13 @@
 import { and, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import { RELEASED_ON } from '../version';
 import {
 	ACTIVATE_PATH,
 	activateAnswer,
 	ACTIVATION_CODE,
 	HEARTBEAT_PATH,
+	MOVE_PATH,
+	moveAnswer,
 	SIGNATURE_HEADER,
 	type ActivateAnswer
 } from './activation';
@@ -61,10 +64,24 @@ export async function activateLicence(
 	const portal = config().LICENCE_PORTAL_URL;
 	if (!portal)
 		throw new AppError('no_portal', 'Online activation needs LICENCE_PORTAL_URL. Ask your administrator.', 503);
-	return storeLease(await callPortal(portal, ACTIVATE_PATH, { code }), actorUserId, opts);
+	return storeLease(await callPortal(portal, ACTIVATE_PATH, { code }, activateAnswer), actorUserId, opts);
 }
 
-async function callPortal(portal: string, path: string, fields: Record<string, unknown>): Promise<ActivateAnswer> {
+export async function requestLicenceMove(licenceId: string) {
+	const id = licenceId.trim();
+	if (!z.uuid().safeParse(id).success) throw invalid('Enter the licence id from your licence or your vendor.');
+	const portal = config().LICENCE_PORTAL_URL;
+	if (!portal)
+		throw new AppError('no_portal', 'Moving a licence needs LICENCE_PORTAL_URL. Ask your administrator.', 503);
+	return (await callPortal(portal, MOVE_PATH, { licence_id: id }, moveAnswer)).sent_to;
+}
+
+async function callPortal<T extends z.ZodType>(
+	portal: string,
+	path: string,
+	fields: Record<string, unknown>,
+	schema: T
+): Promise<z.infer<T>> {
 	const me = await instanceSigner();
 	const body = JSON.stringify({
 		...fields,
@@ -93,7 +110,7 @@ async function callPortal(portal: string, path: string, fields: Record<string, u
 			400
 		);
 	}
-	const answer = activateAnswer.safeParse(json);
+	const answer = schema.safeParse(json);
 	if (!answer.success) throw invalid('The licence portal sent an answer this version cannot read.');
 	return answer.data;
 }
@@ -213,13 +230,18 @@ export async function heartbeatLeases(): Promise<void> {
 }
 
 async function heartbeat(portal: string, h: Held) {
-	const answer = await callPortal(portal, HEARTBEAT_PATH, {
-		licence_id: h.licence_id,
-		token: decrypt(h.token, undefined, `lease:${h.licence_id}`),
-		request_id: h.pending_request,
-		seq: h.seq,
-		seats: h.seats
-	});
+	const answer = await callPortal(
+		portal,
+		HEARTBEAT_PATH,
+		{
+			licence_id: h.licence_id,
+			token: decrypt(h.token, undefined, `lease:${h.licence_id}`),
+			request_id: h.pending_request,
+			seq: h.seq,
+			seats: h.seats
+		},
+		activateAnswer
+	);
 	const document = answer.lease.trim();
 	const lease = readLease(document);
 	const { instanceId } = await verifiedKey();

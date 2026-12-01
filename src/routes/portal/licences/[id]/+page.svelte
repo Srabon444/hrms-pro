@@ -24,6 +24,14 @@
 		<span class="font-mono break-all">{l.instanceId}</span>
 		{#if l.tenantId}<span class="font-mono break-all">· {l.tenantId}</span>{/if}
 	</p>
+	{#if l.movedFrom}<p>
+			Moved by the licence contact from <a
+				class="font-mono break-all text-brand-600 hover:underline"
+				href="/portal/licences/{l.movedFrom}"
+			>
+				{l.movedFrom}
+			</a>
+		</p>{/if}
 	{#if l.revokedAt}<p class="font-medium text-red-700" data-testid="revoked">
 			Revoked on {day(String(l.revokedAt))}
 		</p>{/if}

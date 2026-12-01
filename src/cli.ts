@@ -16,7 +16,7 @@ import {
 	signLicence
 } from './lib/server/licence';
 import { testKeysLoaded } from './lib/server/licence-test-hook';
-import { activateLicence } from './lib/server/licence-online';
+import { activateLicence, requestLicenceMove } from './lib/server/licence-online';
 import { inviteLink } from './lib/server/invitations';
 import { log } from './lib/server/log';
 import { DEMO_LOCALE, seedDemo } from './lib/server/demo-seed';
@@ -105,6 +105,11 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
 		console.error(
 			`licence ${licence.id} v${licence.version} for ${licence.customer}: ${activated ? 'activated' : 'unchanged'}`
 		);
+	},
+
+	async 'licence-move'([id]) {
+		if (!id) throw new Error('usage: licence-move <licence id>');
+		console.error(`confirmation email sent to ${await requestLicenceMove(id)}; then run licence-activate <code>`);
 	},
 
 	async 'licence-issue'(args) {

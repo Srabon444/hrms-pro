@@ -1,7 +1,13 @@
 import { createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from 'node:crypto';
 import { and, desc, eq, isNotNull, isNull, lt, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { activateRequest, heartbeatRequest, type ActivateAnswer, type HeartbeatRequest } from '../activation';
+import {
+	activateRequest,
+	heartbeatRequest,
+	moveRequest,
+	type ActivateAnswer,
+	type HeartbeatRequest
+} from '../activation';
 import { decrypt, encrypt, randomToken, ringDigests, sha256 } from '../auth/crypto';
 import { AppError } from '../errors';
 import { INSTANCE_REQUEST_PREFIX, instanceIdOf } from '../instance';
@@ -140,20 +146,24 @@ export async function createActivationCode(licenceId: string, actor: Staff) {
 			.for('update');
 		if (!l) throw new AppError('licence_not_found', 'Licence not found.', 404);
 		if (l.revokedAt) throw refused('licence_revoked', 'This licence is revoked.');
-		const v = await latestSigned(tx, licenceId);
-		if (v?.payload.mode !== 'online') throw refused('not_online', 'Only a signed online licence can be activated.');
-		const id = randomUUID();
-		const code = `HRMSC1.${randomToken(18)}`;
-		await tx.insert(activations).values({
-			id,
-			licenceId,
-			codeHash: sha256(code),
-			createdBy: actor.id,
-			expiresAt: new Date(Date.now() + CODE_DAYS * DAY)
-		});
-		await record(tx, actor.id, 'licence.activation_code', licenceId, { activation: id });
-		return code;
+		return newActivationCode(tx, licenceId, actor.id);
 	});
+}
+
+export async function newActivationCode(tx: PortalTx, licenceId: string, actorId: string | null) {
+	const v = await latestSigned(tx, licenceId);
+	if (v?.payload.mode !== 'online') throw refused('not_online', 'Only a signed online licence can be activated.');
+	const id = randomUUID();
+	const code = `HRMSC1.${randomToken(18)}`;
+	await tx.insert(activations).values({
+		id,
+		licenceId,
+		codeHash: sha256(code),
+		createdBy: actorId,
+		expiresAt: new Date(Date.now() + CODE_DAYS * DAY)
+	});
+	await record(tx, actorId, 'licence.activation_code', licenceId, { activation: id });
+	return code;
 }
 
 export const listActivations = (licenceId: string) =>
@@ -182,7 +192,7 @@ export const listActivations = (licenceId: string) =>
 				.limit(100)
 		: Promise.resolve([]);
 
-function readRequest<S extends typeof activateRequest | typeof heartbeatRequest>(
+export function readRequest<S extends typeof activateRequest | typeof heartbeatRequest | typeof moveRequest>(
 	raw: string,
 	signature: string | null,
 	schema: S
@@ -214,7 +224,7 @@ function readRequest<S extends typeof activateRequest | typeof heartbeatRequest>
 	return req;
 }
 
-const PER_IP_MIN = { activate: ACTIVATE_PER_IP_MIN, heartbeat: HEARTBEAT_PER_IP_MIN };
+const PER_IP_MIN = { activate: ACTIVATE_PER_IP_MIN, heartbeat: HEARTBEAT_PER_IP_MIN, move: ACTIVATE_PER_IP_MIN };
 
 export function limitInstanceCalls(bucket: keyof typeof PER_IP_MIN, ip: string) {
 	const hit = localHit(`portal-${bucket}`, ip, PER_IP_MIN[bucket], 60_000);

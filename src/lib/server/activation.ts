@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const ACTIVATE_PATH = '/portal/api/v1/activate';
 export const HEARTBEAT_PATH = '/portal/api/v1/heartbeat';
+export const MOVE_PATH = '/portal/api/v1/move';
 export const SIGNATURE_HEADER = 'x-hrms-signature';
 export const ACTIVATE_MAX_BYTES = 4096;
 export const ACTIVATION_CODE = /^HRMSC1\.[A-Za-z0-9_-]{24}$/;
@@ -27,6 +28,10 @@ export const heartbeatRequest = z.strictObject({
 	...signedBy
 });
 export type HeartbeatRequest = z.infer<typeof heartbeatRequest>;
+
+export const moveRequest = z.strictObject({ licence_id: z.uuid(), ...signedBy });
+export type MoveRequest = z.infer<typeof moveRequest>;
+export const moveAnswer = z.strictObject({ sent_to: z.string().max(300) });
 
 export const activateAnswer = z.strictObject({
 	lease: z.string().min(1).max(60_000),

@@ -4,7 +4,7 @@ import { AppError } from '#lib/server/errors.ts';
 import { actionError } from '#lib/server/http/forms.ts';
 import { instanceIdentity, type Usage } from '#lib/server/instance.ts';
 import { entitlement, installLicence, licenceFromForm, licenceNotice, licenceSummary } from '#lib/server/licence.ts';
-import { activateLicence, leaseSummary } from '#lib/server/licence-online.ts';
+import { activateLicence, leaseSummary, requestLicenceMove } from '#lib/server/licence-online.ts';
 import { requirePerm } from '#lib/server/rbac/access.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -71,6 +71,18 @@ export const actions: Actions = {
 					? `Licence for ${licence.customer} (version ${licence.version}) activated.`
 					: 'This licence is already activated.'
 			};
+		} catch (err) {
+			return actionError(err, locals.requestId);
+		}
+	},
+	move: async ({ request, locals }) => {
+		const m = requirePerm(locals, 'settings.manage');
+		if (!m.access.isOwner) error(403, 'Only the owner can move a licence.');
+		try {
+			await notHost(m.tenant.id);
+			const id = (await request.formData()).get('licence');
+			const to = await requestLicenceMove(typeof id === 'string' ? id : '');
+			return { done: `Confirmation email sent to ${to}. Enter the activation code it leads to above.` };
 		} catch (err) {
 			return actionError(err, locals.requestId);
 		}
