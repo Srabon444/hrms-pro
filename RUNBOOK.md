@@ -476,6 +476,17 @@ Tasks: anyone can give a task (title up to 200, details up to 2000, optional due
 to someone in their `employee.read` scope who has not left; the assignee is notified (category `tasks`). The assignee or
 the creator marks it done or reopens it, only the creator deletes it, and done tasks drop off after 30 days.
 
+## Home dashboard
+
+The organisation home page (`/t/<slug>`) shows the day's cards and, below them, charts grouped as You, Your team,
+People, Attendance and leave, Hiring, Money and Projects. Windows are fixed: 14 days for own hours, the leave year
+for own leave, today and 8 weeks for the team, 12 months for headcount and payroll, 30 days for attendance, the
+current month for leave, expenses and meals, 90 days for hiring and 4 weeks for utilisation. Detailed filters stay
+on the Reports page. A chart shows only with its permission (`attendance.punch`, `leave.request`, `leave.approve`
+with `attendance.read`, or the matching `report.*`), so a suite the licence leaves out hides its charts. Rows follow
+the same scope as the report; payroll months are built in the payroll report's own context, so groups under 5
+people stay hidden for viewers below company scope. Chart.js loads only in the browser, when a chart is shown.
+
 ## Me page
 
 Workspace, Me, for every member. Details shows the linked employee record (name, code, work email, phone, department,
