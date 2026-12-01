@@ -6,7 +6,9 @@ export default defineConfig({
 	fullyParallel: true,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
-	reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+	reporter: process.env.CI
+		? [['list'], ['github'], ['html', { open: 'never' }], ['json', { outputFile: 'e2e-results.json' }]]
+		: 'list',
 	use: { baseURL: E2E_URL, trace: 'retain-on-failure' },
 	projects: [
 		{ name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: /licence-restricted\.spec\.ts/ },

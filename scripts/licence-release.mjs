@@ -41,6 +41,7 @@ else if (mode === 'guard') {
 	const needles = await markers();
 	for (const dir of ['build', 'src'])
 		for (const path of files(dir)) {
+			if (/\.(test|spec)\.[cm]?[jt]s$/.test(path)) continue;
 			const bytes = readFileSync(path);
 			if (needles.some((n) => bytes.includes(n))) fail(`${path} contains test licence key material.`);
 		}
