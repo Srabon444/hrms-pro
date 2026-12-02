@@ -15,6 +15,7 @@ server at own, team, department or company scope.
 | [**User manual**](https://srabon444.github.io/hrms-pro/manual.html) ([PDF](https://srabon444.github.io/hrms-pro/hrms-pro-manual.pdf)) | Setup, then every module for each role |
 | [**Features**](FEATURES.md) | How each part works and the rules it enforces |
 | [**Runbook**](RUNBOOK.md) | Configuration, licences, backups and operations |
+| [**License**](LICENSE) | Proprietary, all rights reserved: no copying, reuse or commercial use without written consent |
 
 ## Screenshots
 
@@ -77,6 +78,8 @@ GitHub Actions on every pull request.
 
 ## Run it locally
 
+Running HRMS Pro needs the owner's written permission; see [License](#license).
+
 ```bash
 cp .env.example .env && npm ci && npm run infra:up && npm run db:migrate
 SEED_PASSWORD=secret npm run db:seed && npm run dev   # and `npm run worker`
@@ -84,3 +87,11 @@ SEED_PASSWORD=secret npm run db:seed && npm run dev   # and `npm run worker`
 
 The seed creates the demo company at `/t/demo` with `owner@demo.local`, `hr@demo.local`, `manager@demo.local`,
 `staff@demo.local`, `payroll@demo.local` and `finance@demo.local`, all using `SEED_PASSWORD`.
+
+## License
+
+Copyright © 2026 Md Ashraful Islam. All rights reserved.
+
+HRMS Pro is proprietary software, not open source. You may view this repository on GitHub, but you may not copy,
+clone, run, modify, reuse any part of, distribute or build a business on it without the owner's written consent.
+See [LICENSE](LICENSE) for the full terms. To ask for permission, contact [Srabon444](https://github.com/Srabon444).
