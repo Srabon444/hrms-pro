@@ -1,14 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { caption, chapter, pause, scrollThrough, signIn, signOut } from './helpers';
+import { caption, chapter, demoPaths, pause, portalStaff, scrollThrough, signIn, signOut } from './helpers';
+import { WALK_PORTAL_URL } from './env';
 
 const LEAVE_DAY = process.env.WALK_LEAVE_DAY ?? '2026-12-14';
 const MISSED_PUNCH = process.env.WALK_MISSED_PUNCH ?? '2026-11-23T08:50';
 const CLAIM_DAY = process.env.WALK_CLAIM_DAY ?? '2026-11-23';
-const IMRAN = '/t/demo/employees/818f4bbe-ae47-495b-b32e-6e9d45264378';
-const LAMIA = '/t/demo/employees/320b3a44-92f7-4784-a52b-65133f85658f';
-const ARIF_REVIEW = '/t/demo/performance/reviews/55ef22f8-9cb3-4cc0-bc32-c64b6de7b2f8';
-const VPN_TICKET = '/t/demo/helpdesk/543c4833-e99f-4dc6-ac73-43e2a9acf294';
-const MAHMUDUL = '/t/demo/recruitment/candidates/7330554d-3811-4478-a4d1-c89ced1960ba';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
 function file(name: string) {
@@ -58,6 +54,7 @@ async function inbox(page: Page, kind: string, who: string) {
 }
 
 test('product walkthrough', async ({ page }) => {
+	const { IMRAN, LAMIA, ARIF_REVIEW, VPN_TICKET, MAHMUDUL } = await demoPaths();
 	await page.goto('/login');
 	await chapter(
 		page,
@@ -73,7 +70,13 @@ test('product walkthrough', async ({ page }) => {
 	await chapter(page, '1. The owner’s view', 'Company-wide dashboards, people, structure and access control.');
 	await signIn(page, 'owner@demo.local');
 	await caption(page, 'Owner home', 'Headcount, pending approvals, payroll and who is out today, all scoped by role.');
-	await scrollThrough(page);
+	await scrollThrough(page, 2);
+	await caption(
+		page,
+		'Charts per permission',
+		'Headcount trend, leave, attendance, payroll cost and utilisation. Each chart needs its report permission.'
+	);
+	await scrollThrough(page, 5);
 	await visit(
 		page,
 		'Employees',
@@ -404,8 +407,80 @@ test('product walkthrough', async ({ page }) => {
 	await caption(page, 'Audit log', 'Database triggers record every change, including each file attached today.');
 	await scrollThrough(page, 2);
 
+	await chapter(
+		page,
+		'7. Licensing',
+		'A vendor portal issues signed licences. Offline licences need a second person to sign.'
+	);
+	await go(page, 'Settings');
+	await page.getByRole('link', { name: 'Licence' }).first().click();
+	await page.waitForLoadState('load');
+	await caption(page, 'This installation', 'The owner copies the request code that a licence is issued against.');
+	const request = (await page.getByTestId('request-code').textContent())!.trim();
+	await scrollThrough(page, 2);
+	const settingsLicence = page.url();
+
+	await portalStaff(page, 'issuer', 'Rafiq Ahmed');
+	await caption(
+		page,
+		'Vendor staff sign in with two factors',
+		'Password plus an authenticator app, and recovery codes.'
+	);
+	await page.getByRole('link', { name: 'Continue to the portal' }).click();
+	await page.goto(`${WALK_PORTAL_URL}/portal/customers`);
+	await page.waitForLoadState('load');
+	const customer = page.getByRole('region', { name: 'Add customer' });
+	await type(customer.getByLabel('Name'), 'Nimbus Labs Ltd');
+	await customer.getByRole('button', { name: 'Add customer' }).click();
+	await page
+		.getByTestId('customer-row')
+		.filter({ hasText: 'Nimbus Labs Ltd' })
+		.getByRole('link', { name: 'Issue a licence' })
+		.click();
+	await page.waitForLoadState('load');
+	await caption(page, 'Issue a licence', 'Bound to the request code: seats, organisations, suites and features.');
+	const terms = page.getByRole('form', { name: 'Licence terms' });
+	await terms.getByLabel('Request code').fill(request);
+	await terms.getByLabel('Seats').fill('50');
+	await terms.getByLabel('Organisations at most').fill('1');
+	for (const f of ['api', 'sso', 'scim', 'webhooks', 'ai_platform']) await terms.getByLabel(f, { exact: true }).check();
+	await terms.getByRole('button', { name: 'Issue licence' }).click();
+	await expect(page.getByTestId('version-row')).toContainText('Waiting for approval');
+	await caption(page, 'Waiting for approval', 'The issuer cannot sign an offline licence alone.');
+	const licenceUrl = page.url();
+	await page.getByRole('button', { name: 'Sign out' }).click();
+	await page.waitForLoadState('load');
+
+	await portalStaff(page, 'approver', 'Shirin Akter');
+	await page.goto(licenceUrl);
+	await page.waitForLoadState('load');
+	await caption(page, 'A second person signs', 'The approver checks the terms, then signs with the vendor key.');
+	await page.getByRole('button', { name: 'Approve and sign' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Approved and signed.' })).toBeVisible();
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		page.getByRole('link', { name: 'Download version 1' }).click()
+	]);
+	const licenceFile = await download.path();
+	await pause(page, 1200);
+
+	await page.goto(settingsLicence);
+	await page.waitForLoadState('load');
+	const install = page.getByRole('region', { name: 'Install a licence' });
+	await install.scrollIntoViewIfNeeded();
+	await caption(page, 'Install the licence', 'The app checks the signature and the instance ID before accepting it.');
+	await install.getByLabel('Licence file').setInputFiles(licenceFile);
+	await install.getByRole('button', { name: 'Install licence' }).click();
+	await expect(page.getByTestId('licence-state')).toHaveText('Active');
+	await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+	await caption(
+		page,
+		'Active',
+		'Seats, suites, features and background jobs now follow this licence. Expiry moves to grace, then read only.'
+	);
+
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(page.url().replace(/\/settings\/audit.*/, ''));
+	await page.goto(page.url().replace(/\/settings\/.*/, ''));
 	await caption(page, 'Fully responsive', 'The same app on a phone.');
 	await page.getByRole('button', { name: 'Menu' }).click();
 	await pause(page, 1500);
@@ -415,6 +490,6 @@ test('product walkthrough', async ({ page }) => {
 	await chapter(
 		page,
 		'HRMS Pro',
-		'SvelteKit, Postgres RLS, Redis, BullMQ, MinIO, Docker. 690+ unit, integration and e2e tests.'
+		'SvelteKit, Postgres RLS, Redis, BullMQ, MinIO, Docker. 1,700+ unit, integration and e2e tests, k6 load tested.'
 	);
 });
