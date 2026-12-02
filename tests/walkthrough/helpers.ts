@@ -1,4 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import type { Page } from '@playwright/test';
+import postgres from 'postgres';
+import { base32Decode, hotp, timeStep } from '../../src/lib/server/auth/totp';
+import { WALK_PORTAL_URL, walkEnv } from './env';
 
 export const PASSWORD = process.env.SEED_PASSWORD ?? '';
 
@@ -59,4 +63,49 @@ export async function signIn(page: Page, email: string) {
 export async function signOut(page: Page) {
 	await page.getByRole('button', { name: 'Sign out' }).click();
 	await page.waitForURL(/\/login/);
+}
+
+export async function demoPaths() {
+	const sql = postgres(walkEnv.OWNER_DATABASE_URL, { max: 1, onnotice: () => {} });
+	try {
+		const [r] = await sql`select
+			(select id from employees where full_name = 'Imran Hossain') as imran,
+			(select id from employees where full_name = 'Lamia Parvin') as lamia,
+			(select r.id from reviews r join employees e on e.id = r.employee_id where e.full_name = 'Arif Hossain' limit 1) as arif,
+			(select id from tickets where subject like 'VPN drops%') as vpn,
+			(select id from candidates where full_name = 'Mahmudul Hasan') as mahmudul,
+			(select l.id from leave_requests l join employees e on e.id = l.employee_id where e.full_name = 'Imran Hossain' order by l.created_at desc limit 1) as leave`;
+		return {
+			IMRAN: `/t/demo/employees/${r.imran}`,
+			LAMIA: `/t/demo/employees/${r.lamia}`,
+			ARIF_REVIEW: `/t/demo/performance/reviews/${r.arif}`,
+			VPN_TICKET: `/t/demo/helpdesk/${r.vpn}`,
+			MAHMUDUL: `/t/demo/recruitment/candidates/${r.mahmudul}`,
+			IMRAN_LEAVE: `/t/demo/approvals/leave/${r.leave}`
+		};
+	} finally {
+		await sql.end();
+	}
+}
+
+export async function portalStaff(page: Page, role: 'issuer' | 'approver', name: string) {
+	Object.assign(process.env, walkEnv);
+	const { createStaff } = await import('../../src/lib/server/portal/staff');
+	const { closePortalPool } = await import('../../src/lib/server/portal/db');
+	const email = `${name.split(' ')[0].toLowerCase()}@vendor.example`;
+	let token: string;
+	try {
+		({ token } = await createStaff({ email, name, roles: [role] }, null));
+	} finally {
+		await closePortalPool();
+	}
+	const password = randomBytes(18).toString('base64url');
+	await page.goto(`${WALK_PORTAL_URL}/portal/setup/${token}`);
+	await page.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	const secret = (await page.getByTestId('totp-secret').textContent())!.trim();
+	await page.getByLabel('Password', { exact: true }).fill(password);
+	await page.getByLabel('Repeat password').fill(password);
+	await page.getByLabel('Authenticator code').fill(hotp(base32Decode(secret), timeStep(new Date())));
+	await page.getByRole('button', { name: 'Finish setup' }).click();
+	await page.getByTestId('recovery-codes').waitFor();
 }
