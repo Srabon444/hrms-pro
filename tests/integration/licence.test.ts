@@ -190,7 +190,9 @@ describe('licence screens', () => {
 			status: 400,
 			data: { message: expect.stringContaining('platform admin installs it') }
 		});
-		expect(await post(actions.install, owner, form({ licence: `${doc.slice(0, -3)}AAA` }))).toMatchObject({
+		const at = doc.length - 10;
+		const tampered = `${doc.slice(0, at)}${doc[at] === 'A' ? 'B' : 'A'}${doc.slice(at + 1)}`;
+		expect(await post(actions.install, owner, form({ licence: tampered }))).toMatchObject({
 			status: 400
 		});
 		await installTestLicence();
