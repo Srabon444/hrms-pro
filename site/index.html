@@ -281,6 +281,12 @@
 			.scroll {
 				overflow-x: auto;
 			}
+			td.num,
+			th.num {
+				text-align: right;
+				font-variant-numeric: tabular-nums;
+				white-space: nowrap;
+			}
 			pre.mermaid {
 				background: var(--surface);
 				border: 1px solid var(--line);
@@ -463,6 +469,7 @@
 				<a href="#brs">Business requirements</a>
 				<a href="#frs">Functional spec</a>
 				<a href="#quality">Stack and quality</a>
+				<a href="#stress">Stress testing</a>
 			</nav>
 
 			<section id="journey">
@@ -1410,6 +1417,265 @@ erDiagram
 							</li>
 						</ul>
 					</div>
+				</div>
+			</section>
+
+			<section id="stress">
+				<div class="intro read">
+					<h2>Stress testing report</h2>
+					<p>
+						k6 drove a weighted mix of the main flows at a fixed arrival rate, stepping the rate up until the app fell
+						behind. Each bottleneck the run exposed was fixed and the same run repeated. Numbers below are for 60-second
+						steps; latency is in milliseconds unless marked in seconds.
+					</p>
+				</div>
+				<div class="cols">
+					<div class="panel">
+						<h3>Setup</h3>
+						<ul class="plain">
+							<li>One 12-core laptop runs everything: k6, the app, and Postgres, Redis and MinIO in Docker.</li>
+							<li>
+								The demo company holds <strong>1,025</strong> employees, <strong>120,971</strong> attendance days,
+								<strong>509</strong> leave requests, <strong>81,868</strong> audit rows and about <strong>5,000</strong>
+								payslips.
+							</li>
+							<li>
+								200 staff accounts and the owner sign in first; rate limits are raised so the test measures capacity,
+								not the limiter.
+							</li>
+						</ul>
+					</div>
+					<div class="panel">
+						<h3>Traffic mix</h3>
+						<ul class="plain">
+							<li>Home 24%, leave 12%, attendance 12%, search 10%, reports 10%.</li>
+							<li>Calendar feed 8%, sign-in 8%, own profile 6%, exports 5%, payroll board 5%.</li>
+							<li>
+								A separate run computes and voids a full payroll: <strong>1,025</strong> payslips in about
+								<strong>1.1 s</strong>.
+							</li>
+						</ul>
+					</div>
+				</div>
+				<div class="panel scroll">
+					<h3>One app process, before and after the fixes</h3>
+					<table>
+						<thead>
+							<tr>
+								<th>Requests per second</th>
+								<th class="num">Before p50 / p95 / p99</th>
+								<th class="num">After p50 / p95 / p99</th>
+								<th class="num">Dropped before → after</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr>
+								<td>10</td>
+								<td class="num">35 / 276 / 692</td>
+								<td class="num">30 / 108 / 165</td>
+								<td class="num">0 → 0</td>
+							</tr>
+							<tr>
+								<td>25</td>
+								<td class="num">129 / 766 / 1,105</td>
+								<td class="num">38 / 156 / 241</td>
+								<td class="num">0 → 0</td>
+							</tr>
+							<tr>
+								<td>40</td>
+								<td class="num">overloaded</td>
+								<td class="num">151 / 675 / 953</td>
+								<td class="num">– → 0</td>
+							</tr>
+							<tr>
+								<td>50</td>
+								<td class="num">10.3 s / 21.2 s / 27.4 s</td>
+								<td class="num">5.0 s / 7.3 s / 9.4 s</td>
+								<td class="num">584 → 202</td>
+							</tr>
+							<tr>
+								<td>100</td>
+								<td class="num">24.6 s / 51.8 s / 60 s</td>
+								<td class="num">19.6 s / 36.6 s / 45.6 s</td>
+								<td class="num">2,085 → 1,664</td>
+							</tr>
+						</tbody>
+					</table>
+					<p>
+						Breaking point: about <strong>30</strong> requests per second before, about <strong>45</strong> after. Past
+						it, requests queue and latency climbs to the 60-second timeout; the only errors were calendar feeds that hit
+						that timeout (1.6% of requests at 100 per second before, 0.02% after).
+					</p>
+				</div>
+				<div class="panel scroll">
+					<h3>Each flow at 25 requests per second, one process</h3>
+					<table>
+						<thead>
+							<tr>
+								<th>Flow</th>
+								<th class="num">Before p50 / p95 / p99</th>
+								<th class="num">After p50 / p95 / p99</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr>
+								<td>Home</td>
+								<td class="num">358 / 1,099 / 1,289</td>
+								<td class="num">70 / 190 / 246</td>
+							</tr>
+							<tr>
+								<td>Leave</td>
+								<td class="num">77 / 536 / 881</td>
+								<td class="num">26 / 118 / 154</td>
+							</tr>
+							<tr>
+								<td>Attendance</td>
+								<td class="num">74 / 532 / 654</td>
+								<td class="num">22 / 108 / 167</td>
+							</tr>
+							<tr>
+								<td>Search</td>
+								<td class="num">173 / 831 / 916</td>
+								<td class="num">69 / 191 / 272</td>
+							</tr>
+							<tr>
+								<td>Calendar feed</td>
+								<td class="num">87 / 719 / 867</td>
+								<td class="num">31 / 102 / 140</td>
+							</tr>
+							<tr>
+								<td>Own profile</td>
+								<td class="num">34 / 292 / 435</td>
+								<td class="num">13 / 87 / 114</td>
+							</tr>
+							<tr>
+								<td>Reports</td>
+								<td class="num">90 / 575 / 736</td>
+								<td class="num">25 / 108 / 136</td>
+							</tr>
+							<tr>
+								<td>Exports</td>
+								<td class="num">84 / 340 / 593</td>
+								<td class="num">36 / 129 / 174</td>
+							</tr>
+							<tr>
+								<td>Payroll board</td>
+								<td class="num">383 / 730 / 823</td>
+								<td class="num">143 / 254 / 317</td>
+							</tr>
+							<tr>
+								<td>Sign-in</td>
+								<td class="num">65 / 284 / 356</td>
+								<td class="num">36 / 139 / 233</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+				<div class="panel scroll">
+					<h3>Four app processes, after the fixes</h3>
+					<table>
+						<thead>
+							<tr>
+								<th>Requests per second</th>
+								<th class="num">Served</th>
+								<th class="num">p50 / p95 / p99</th>
+								<th class="num">Dropped</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr>
+								<td>25</td>
+								<td class="num">25</td>
+								<td class="num">52 / 269 / 910</td>
+								<td class="num">0</td>
+							</tr>
+							<tr>
+								<td>50</td>
+								<td class="num">50</td>
+								<td class="num">117 / 543 / 1,079</td>
+								<td class="num">0</td>
+							</tr>
+							<tr>
+								<td>75</td>
+								<td class="num">74</td>
+								<td class="num">1.3 s / 3.3 s / 4.3 s</td>
+								<td class="num">32</td>
+							</tr>
+							<tr>
+								<td>100</td>
+								<td class="num">88</td>
+								<td class="num">5.8 s / 14.9 s / 20.3 s</td>
+								<td class="num">741</td>
+							</tr>
+							<tr>
+								<td>150</td>
+								<td class="num">106</td>
+								<td class="num">17.8 s / 31.6 s / 40.2 s</td>
+								<td class="num">2,336</td>
+							</tr>
+						</tbody>
+					</table>
+					<p>
+						Sessions live in Postgres and limits in Redis, so processes share nothing and scale side by side. Four
+						processes serve 50 requests per second comfortably and top out near 100, where the laptop itself runs out:
+						Postgres used about 4.7 cores and the four Node processes the rest. Two sign-ins in the whole run got a 429
+						from the one-login-at-a-time-per-account guard, which is intended.
+					</p>
+				</div>
+				<div class="cols">
+					<div class="panel">
+						<h3>What the run found and what changed</h3>
+						<ul class="plain">
+							<li>
+								<strong>Every query was planned from scratch.</strong> The ORM sends each query unprepared, so Postgres
+								spent more time parsing and planning than running them. Queries are now prepared once per connection:
+								planning on the staff home page fell from 19 ms to 4 ms per request.
+							</li>
+							<li>
+								<strong>The manager's team was walked 14 times per home page.</strong> Each widget resolved the
+								reporting tree again. The home page now resolves it once per request; database time for a manager fell
+								from 97 ms to 45 ms.
+							</li>
+							<li>
+								<strong>The payroll board shipped whole database rows.</strong> It now sends only what it shows: 2.9 MB
+								to 1.3 MB and 170 ms to 120 ms for 1,025 payslips.
+							</li>
+							<li>
+								<strong>Lists were joined by scanning arrays.</strong> Payroll, salaries, exports, meals, expenses,
+								shift swaps, leave and user roles matched rows with a nested search; they now use lookup maps. This was
+								13% of CPU on the payroll board.
+							</li>
+						</ul>
+					</div>
+					<div class="panel">
+						<h3>Index audit</h3>
+						<ul class="plain">
+							<li>
+								Under the mixed load the large tables (attendance days, audit log, payslips) were never scanned in full;
+								every read used an index.
+							</li>
+							<li>
+								A month of attendance for one person reads 31 rows by index in 0.8 ms; the whole company's month reads
+								31,610 rows in 6.2 ms.
+							</li>
+							<li>
+								Full scans happened only on tables of about a thousand rows, where Postgres rightly prefers them. No
+								index was missing.
+							</li>
+							<li>
+								Still open: the owner's home charts aggregate a month of attendance, timesheets and meals (about 78 ms
+								of database time). Caching them is the next step if owners load the page often.
+							</li>
+						</ul>
+					</div>
+				</div>
+				<div class="panel">
+					<h3>Run it yourself</h3>
+					<pre><code>read -rs LOAD_PASSWORD &amp;&amp; export LOAD_PASSWORD
+npm run load:prepare                      # builds the hrms_load database
+LOAD_INSTANCES=4 npm run load:serve       # app processes on ports 4180 and up
+BASE_URL=http://localhost:4180,http://localhost:4181 \
+  RATES="25 50 75 100" OUT_DIR=load-results bash tests/load/stress.sh</code></pre>
 				</div>
 			</section>
 
