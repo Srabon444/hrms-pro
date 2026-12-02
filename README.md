@@ -4,9 +4,9 @@ A multi-tenant HR system for running a software company, from hiring to payroll 
 many companies; Postgres row-level security keeps each company's data apart, and every permission is checked on the
 server at own, team, department or company scope.
 
-[![HRMS Pro walkthrough on YouTube: six roles, every module, live file attachments](screenshots/walkthrough-video.png)](https://youtu.be/BGxO0nnjlsM)
+[![HRMS Pro walkthrough on YouTube: six roles, every module, signed licensing (7:52)](screenshots/walkthrough-video.png)](https://youtu.be/jmiw1DjTDHM)
 
-<p align="center"><a href="https://youtu.be/BGxO0nnjlsM" target="_blank" rel="noopener">▶ Watch the walkthrough on YouTube</a></p>
+<p align="center"><a href="https://youtu.be/jmiw1DjTDHM" target="_blank" rel="noopener">▶ Watch the walkthrough on YouTube</a></p>
 
 | | |
 | --- | --- |
