@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withTestNow } from '../../src/lib/server/clock';
-import { homeDashboard } from '../../src/lib/server/dashboard';
+import { chartCacheKey, CHART_CACHE_SECONDS, homeDashboard } from '../../src/lib/server/dashboard';
 import { closePools, ownerPool } from '../../src/lib/server/db';
 import { loadAccess } from '../../src/lib/server/rbac/access';
+import { closeRedis, redisReady } from '../../src/lib/server/redis';
 import { runReport } from '../../src/lib/server/reports';
 import { userCtx } from '../../src/lib/server/rbac/access';
 import { withTenant } from '../../src/lib/server/tenancy';
@@ -42,7 +43,10 @@ beforeAll(async () => {
 	])}`;
 });
 
-afterAll(closePools);
+afterAll(async () => {
+	await closePools();
+	await closeRedis();
+});
 
 describe('dashboard charts', () => {
 	it('count headcount only inside each viewer scope and organisation', async () => {
@@ -101,5 +105,29 @@ describe('dashboard charts', () => {
 			expect(left).not.toContain('payroll-months');
 			expect(left).toContain('headcount-trend');
 		});
+	});
+
+	it('serve report charts from a short cache keyed by each viewer access', async () => {
+		const m = w.viewers.all;
+		const r = await redisReady();
+		const { today, charts } = await home(m);
+		const key = chartCacheKey(m, today, 'reports');
+		const ttl = await r.ttl(key);
+		expect(ttl).toBeGreaterThan(0);
+		expect(ttl).toBeLessThanOrEqual(CHART_CACHE_SECONDS);
+		const live = charts.filter((c) => ['team-today', 'late-weeks'].includes(c.id));
+		expect(live).toHaveLength(2);
+
+		const cached = charts.find((c) => c.id === 'headcount-trend')!;
+		await r.set(key, JSON.stringify([{ ...cached, title: 'From cache' }]), 'KEEPTTL');
+		const again = (await home(m)).charts;
+		expect(again.find((c) => c.id === 'headcount-trend')!.title).toBe('From cache');
+		expect(again.map((c) => c.id)).toEqual(expect.arrayContaining(['team-today', 'late-weeks', 'payroll-months']));
+
+		const narrower = { ...m, access: { ...m.access, roleKeys: [...m.access.roleKeys, 'x'] } } as Member;
+		expect(chartCacheKey(narrower, today, 'reports')).not.toBe(key);
+		expect(chartCacheKey(w.viewers.department, today, 'reports')).not.toBe(key);
+		await r.del(key);
+		expect((await home(m)).charts.find((c) => c.id === 'headcount-trend')!.title).toBe(cached.title);
 	});
 });

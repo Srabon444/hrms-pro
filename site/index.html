@@ -1696,8 +1696,9 @@ erDiagram
 								index was missing.
 							</li>
 							<li>
-								Still open: the owner's home charts aggregate a month of attendance, timesheets and meals (about 78 ms
-								of database time). Caching them is the next step if owners load the page often.
+								The owner's home charts aggregate a month of attendance, timesheets and meals (about 75 ms of database
+								time). Report charts are now cached in Redis for five minutes per viewer's access, which cut the page's
+								database time to about 39 ms; personal and today's charts stay live.
 							</li>
 						</ul>
 					</div>
