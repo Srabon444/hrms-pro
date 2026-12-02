@@ -777,6 +777,13 @@ erDiagram
 						<h3>Audit</h3>
 						<p>audit_log audit_sensitive audit_registry platform_audit</p>
 					</div>
+					<div>
+						<h3>Licence portal (own database)</h3>
+						<p>
+							staff staff_sessions audit customers licences licence_versions activations activation_tokens heartbeats
+							confirmations
+						</p>
+					</div>
 				</div>
 			</section>
 
@@ -1361,6 +1368,31 @@ erDiagram
 									internal notes are never sent; model output is parsed as data and checked again by the normal form
 									rules; a receipt in another currency leaves the amount blank; file reading has its own per-person
 									limit.
+								</td>
+							</tr>
+							<tr>
+								<td>Licensing</td>
+								<td>
+									Owners read the installation's request code, install a signed licence from Settings → Licence or
+									activate an online one with a one-time code, and see seats, suites, features and expiry.
+								</td>
+								<td>
+									The signature and instance ID are checked before a licence is accepted; seats, organisations,
+									features, suites, modules and background jobs follow it; an expired licence moves to grace, then to
+									read only apart from a reviewed list of security and attendance writes; a clock floor stops winding
+									the clock back.
+								</td>
+							</tr>
+							<tr>
+								<td>Licence portal</td>
+								<td>
+									Vendor staff add customers and issue, renew and revoke licences from a request code, create online
+									activation codes and see each install's heartbeat.
+								</td>
+								<td>
+									Separate deployment and database; password plus required two-factor sign-in with lockout; issuer,
+									approver and admin roles; offline, perpetual and large licences need a second person to sign; every
+									action lands in an audit log chained with a keyed hash.
 								</td>
 							</tr>
 						</tbody>
