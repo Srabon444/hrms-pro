@@ -1,9 +1,11 @@
 import { and, asc, desc, eq, gte, lte, ne, sql } from 'drizzle-orm';
+import type { DashboardChart } from '../dashboard-chart';
 import { money } from '../money';
 import { announcementFeed } from './announcements';
+import { sha256 } from './auth/crypto';
 import { pendingApprovals } from './approvals';
 import { todayPunches } from './attendance';
-import { dashboardCharts, payrollMonths } from './dashboard-charts';
+import { liveCharts, payrollMonths, reportCharts } from './dashboard-charts';
 import { addDays } from './dates';
 import { weekCelebrations } from './directory';
 import { employeeDocuments, employees, payrollRuns, payslips } from './db/schema';
@@ -11,17 +13,41 @@ import { kudosWall } from './kudos';
 import { ownBalances } from './leave';
 import { whoIsOut } from './leave-requests';
 import { probationDue, tenantToday } from './lifecycle';
+import { log } from './log';
 import { myMeals } from './meal-orders';
 import { modulesOn } from './modules';
 import { canSeePayroll } from './payroll';
 import { can, userCtx, type Access, type requireMember } from './rbac/access';
 import { cacheScopes, resolveScope, scopeWhere } from './rbac/scope';
+import { redisReady, rkey } from './redis';
 import { reportCtx } from './reports';
 import { headcountReport } from './reports/people';
 import { readSettings, tenantCurrency } from './settings';
 import { withTenant, type Tx } from './tenancy';
 
 export const DASHBOARD_LIST_SIZE = 5;
+export const CHART_CACHE_SECONDS = 300;
+
+type Member = ReturnType<typeof requireMember>;
+
+export const chartCacheKey = (m: Member, today: string, part: string) =>
+	rkey('home-charts', m.tenant.id, m.access.membershipId, today, part, sha256(JSON.stringify(m.access)));
+
+async function cachedCharts(key: string, build: () => Promise<DashboardChart[]>): Promise<DashboardChart[]> {
+	try {
+		const hit = await (await redisReady()).get(key);
+		if (hit) return JSON.parse(hit);
+	} catch (err) {
+		log.warn({ err: (err as Error).message }, 'chart cache read failed');
+	}
+	const charts = await build();
+	try {
+		await (await redisReady()).set(key, JSON.stringify(charts), 'EX', CHART_CACHE_SECONDS);
+	} catch (err) {
+		log.warn({ err: (err as Error).message }, 'chart cache write failed');
+	}
+	return charts;
+}
 
 async function headcount(tx: Tx, access: Access, today: string) {
 	const from = `${today.slice(0, 8)}01`;
@@ -93,7 +119,7 @@ async function lastRun(tx: Tx) {
 	return run ? { ...run, gross: money(Number(run.gross), currency), net: money(Number(run.net), currency) } : null;
 }
 
-export async function homeDashboard(m: ReturnType<typeof requireMember>) {
+export async function homeDashboard(m: Member) {
 	const a = m.access;
 	const payroll = canSeePayroll(a);
 	const home = await withTenant(
@@ -120,15 +146,22 @@ export async function homeDashboard(m: ReturnType<typeof requireMember>) {
 				payroll: payroll ? await lastRun(tx) : null,
 				celebrations: can(a, 'directory.read') ? await weekCelebrations(tx, today) : null,
 				kudos: (await modulesOn(tx)).has('kudos') ? await kudosWall(tx, a, DASHBOARD_LIST_SIZE, false) : null,
-				charts: await dashboardCharts({ tx, a, today, currency }, own, people?.departments ?? null)
+				charts: [
+					...(await liveCharts({ tx, a, today, currency }, own)),
+					...(await cachedCharts(chartCacheKey(m, today, 'reports'), () =>
+						reportCharts({ tx, a, today, currency }, people?.departments ?? null)
+					))
+				]
 			};
 		}
 	);
 	if (can(a, 'report.payroll'))
 		home.charts.push(
-			await withTenant(reportCtx(m, 'payroll'), (tx) =>
-				payrollMonths({ tx, a, today: home.today, currency: home.currency })
-			)
+			...(await cachedCharts(chartCacheKey(m, home.today, 'payroll'), async () => [
+				await withTenant(reportCtx(m, 'payroll'), (tx) =>
+					payrollMonths({ tx, a, today: home.today, currency: home.currency })
+				)
+			]))
 		);
 	return home;
 }

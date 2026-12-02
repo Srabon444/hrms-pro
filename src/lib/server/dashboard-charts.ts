@@ -442,16 +442,18 @@ async function utilisation(c: Ctx): Promise<DashboardChart> {
 	};
 }
 
-export async function dashboardCharts(
-	c: Ctx,
-	own: { fy: number; rows: OwnLeave[] } | null,
-	thisMonth: Section | null
-): Promise<DashboardChart[]> {
+export async function liveCharts(c: Ctx, own: { fy: number; rows: OwnLeave[] } | null): Promise<DashboardChart[]> {
 	const { a } = c;
 	const charts: DashboardChart[] = [];
 	if (a.employeeId && can(a, 'attendance.punch')) charts.push(await myHours(c, a.employeeId));
 	if (a.employeeId && own) charts.push(await myLeave(c, a.employeeId, own.fy, own.rows));
 	if (can(a, 'leave.approve') && can(a, 'attendance.read')) charts.push(await teamToday(c), await lateWeeks(c));
+	return charts;
+}
+
+export async function reportCharts(c: Ctx, thisMonth: Section | null): Promise<DashboardChart[]> {
+	const { a } = c;
+	const charts: DashboardChart[] = [];
 	if (thisMonth) charts.push(...(await people(c, thisMonth)));
 	if (can(a, 'report.attendance')) charts.push(await attendanceRate(c));
 	if (can(a, 'report.leave')) charts.push(await leaveByType(c));
