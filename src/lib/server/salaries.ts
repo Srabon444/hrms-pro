@@ -246,20 +246,22 @@ export async function salaryBoard(tx: Tx, m: Member) {
 	const currency = await tenantCurrency(tx);
 	const describe = (l: { componentId: string; amount: number }) =>
 		`${name.get(l.componentId)} ${money(l.amount, currency)}`;
+	const salaryOf = new Map(salaries.map((x) => [x.employeeId, x]));
+	const linesOf = Map.groupBy(lines, (l) => l.salaryId);
+	const nameOf = new Map(people.map((p) => [p.id, p.name]));
 	return {
 		today: await tenantToday(tx),
 		components: components.filter(inSalary),
 		canPropose: can(m.access, 'salary.update'),
 		people: people.map((p) => {
-			const s = salaries.find((x) => x.employeeId === p.id);
+			const s = salaryOf.get(p.id);
 			return {
 				...p,
 				salary: s
 					? {
 							gross: s.gross,
 							effectiveFrom: s.effectiveFrom,
-							lines: lines
-								.filter((l) => l.salaryId === s.id)
+							lines: (linesOf.get(s.id) ?? [])
 								.sort((x, y) => rank.get(x.componentId)! - rank.get(y.componentId)!)
 								.map(describe)
 						}
@@ -268,7 +270,7 @@ export async function salaryBoard(tx: Tx, m: Member) {
 		}),
 		pending: pending.map((c) => ({
 			id: c.id,
-			name: people.find((p) => p.id === c.employeeId)!.name,
+			name: nameOf.get(c.employeeId)!,
 			effectiveFrom: c.effectiveFrom,
 			reason: c.reason,
 			gross: c.gross,

@@ -404,15 +404,17 @@ async function recountLeave(tx: Tx, ids: string[], from: string, refuseNewDays: 
 	);
 	const dropped: typeof days = [];
 	const added: string[] = [];
+	const daysOf = Map.groupBy(days, (d) => d.requestId);
+	const knownDays = new Set(known.map((x) => `${x.requestId}|${x.date}`));
 	for (const { r, sandwich } of requests) {
-		const mine = days.filter((d) => d.requestId === r.id);
+		const mine = daysOf.get(r.id) ?? [];
 		const keep = new Set(
 			leaveDays(r.startDate, r.endDate, r.session as Session, calOf(r.employeeId), sandwich)
 				.map((d) => d.date)
 				.filter((d) => d >= from)
 		);
 		dropped.push(...mine.filter((d) => d.date >= from && !keep.has(d.date)));
-		added.push(...[...keep].filter((d) => !known.some((x) => x.requestId === r.id && x.date === d)));
+		added.push(...[...keep].filter((d) => !knownDays.has(`${r.id}|${d}`)));
 	}
 	if (refuseNewDays && added.length)
 		throw new AppError(

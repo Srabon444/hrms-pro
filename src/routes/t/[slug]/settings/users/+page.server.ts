@@ -46,6 +46,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			.where(and(isNull(invitations.acceptedAt), isNull(invitations.revokedAt), gt(invitations.expiresAt, now())))
 			.orderBy(desc(invitations.createdAt));
 		const allRoles = await rolesWithGrants(tx);
+		const rolesOf = Map.groupBy(assigned, (a) => a.membershipId);
 		return {
 			members: members.map((r) => ({
 				id: r.membership_id,
@@ -55,7 +56,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 				lastLoginAt: r.last_login_at ? new Date(r.last_login_at) : null,
 				totpEnabled: r.totp_enabled,
 				employee: r.employee,
-				roles: assigned.filter((a) => a.membershipId === r.membership_id).map((a) => a.name),
+				roles: (rolesOf.get(r.membership_id) ?? []).map((a) => a.name),
 				self: r.membership_id === m.access.membershipId
 			})),
 			pending,

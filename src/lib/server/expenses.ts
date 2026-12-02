@@ -298,7 +298,8 @@ async function withItems<T extends { id: string }>(tx: Tx, claims: T[]) {
 				)
 				.orderBy(asc(expenseItems.spentOn), asc(expenseItems.description))
 		: [];
-	return claims.map((c) => ({ ...c, items: items.filter((i) => i.claimId === c.id) }));
+	const itemsOf = Map.groupBy(items, (i) => i.claimId);
+	return claims.map((c) => ({ ...c, items: itemsOf.get(c.id) ?? [] }));
 }
 
 const claimFields = {
