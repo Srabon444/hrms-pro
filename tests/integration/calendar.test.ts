@@ -18,7 +18,8 @@ import {
 } from '../../src/lib/server/events';
 import { MODULE_IDS, MODULES, type ModuleId } from '../../src/lib/modules';
 import { saveModules } from '../../src/lib/server/modules';
-import { ICAL_FAILURES_PER_IP_HOUR, ICAL_PER_TOKEN_HOUR, icalFeed } from '../../src/lib/server/public/ical';
+import { config } from '../../src/lib/server/config';
+import { ICAL_FAILURES_PER_IP_HOUR, icalFeed } from '../../src/lib/server/public/ical';
 import { loadAccess, userCtx } from '../../src/lib/server/rbac/access';
 import { systemCtx, withTenant, type Tx } from '../../src/lib/server/tenancy';
 import { expectScoped, hire, leakWorld, type LeakWorld, type Member } from './leak';
@@ -215,7 +216,7 @@ describe('calendar feed', () => {
 		for (let i = 0; i < ICAL_FAILURES_PER_IP_HOUR; i++) await feed(randomToken(), ip);
 		expect((await feed(token, ip)).status).toBe(429);
 		const probe = randomToken();
-		for (let i = 0; i < ICAL_PER_TOKEN_HOUR; i++) expect((await feed(probe, freshIp())).status).toBe(404);
+		for (let i = 0; i < config().RL_ICAL_PER_TOKEN_HOUR; i++) expect((await feed(probe, freshIp())).status).toBe(404);
 		expect((await feed(probe, freshIp())).status).toBe(429);
 	});
 

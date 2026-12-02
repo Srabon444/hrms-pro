@@ -45,6 +45,7 @@ export const configSchema = z
 		RL_MUTATIONS_PER_USER_MIN: int(120),
 		RL_DOWNLOADS_PER_USER_MIN: int(60),
 		RL_SEARCH_PER_USER_MIN: int(60),
+		RL_ICAL_PER_TOKEN_HOUR: int(30),
 		TOTP_FAILS_PER_15MIN: int(10),
 		AI_FAKE: bool,
 		AI_PLATFORM_GEMINI: bool,

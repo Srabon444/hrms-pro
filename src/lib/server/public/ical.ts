@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { sha256 } from '../auth/crypto';
+import { config } from '../config';
 import { feedIcs } from '../calendar';
 import { calendarFeeds } from '../db/schema';
 import { log } from '../log';
@@ -8,7 +9,6 @@ import { systemCtx, withTenant } from '../tenancy';
 import { activeHolder, lookupToken } from './tokens';
 
 const HOUR = 3_600_000;
-export const ICAL_PER_TOKEN_HOUR = 30;
 export const ICAL_FAILURES_PER_IP_HOUR = 20;
 const FILE = /^([A-Za-z0-9_-]{43})\.ics$/;
 
@@ -31,7 +31,7 @@ export async function icalFeed(file: string, ip: string): Promise<Response> {
 	const token = FILE.exec(file)?.[1];
 	if (!token) return failed();
 	const hash = sha256(token);
-	const perToken = await hitOrLocal('ical-token', hash, ICAL_PER_TOKEN_HOUR, HOUR);
+	const perToken = await hitOrLocal('ical-token', hash, config().RL_ICAL_PER_TOKEN_HOUR, HOUR);
 	if (!perToken.ok) return limited(perToken.retryAfter);
 	const found = await lookupToken('calendar_feed', hash);
 	if (!found) return failed();
