@@ -282,7 +282,8 @@ export async function myBills(tx: Tx, access: Access) {
 				)
 				.orderBy(asc(mealBillLines.date), asc(mealBillLines.meal), asc(mealBillLines.kind))
 		: [];
-	return bills.map((b) => ({ ...b, lines: lines.filter((l) => l.billId === b.id) }));
+	const linesOf = Map.groupBy(lines, (l) => l.billId);
+	return bills.map((b) => ({ ...b, lines: linesOf.get(b.id) ?? [] }));
 }
 
 export async function mealDue(tx: Tx, access: Access) {

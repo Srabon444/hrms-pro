@@ -661,7 +661,8 @@ export async function swapOptions(tx: Tx, access: Access, from: string, to: stri
 				)
 				.orderBy(asc(rosterEntries.date))
 		: [];
-	return people.map((p) => ({ ...p, entries: entries.filter((e) => e.employeeId === p.id) }));
+	const entriesOf = Map.groupBy(entries, (e) => e.employeeId);
+	return people.map((p) => ({ ...p, entries: entriesOf.get(p.id) ?? [] }));
 }
 
 export async function openShiftsIn(tx: Tx, access: Access, userId: string, from: string, to: string) {

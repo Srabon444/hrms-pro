@@ -47,7 +47,8 @@ export async function exportPayroll(m: ReturnType<typeof requireMember>, params:
 					)
 					.orderBy(asc(employees.code))
 			: [];
-		const slips = people.map((p) => stored.find((s) => s.employeeId === p.id)!);
+		const slipOf = new Map(stored.map((s) => [s.employeeId, s]));
+		const slips = people.map((p) => slipOf.get(p.id)!);
 		const showTin = scopesOf(m.access, 'employee.sensitive.read').includes('all');
 		await auditEvent(tx, ctx, 'payroll_runs', run.id, `payroll.export.${kind}`);
 		return { fileName: `${run.runType}-${run.period}-${kind}.csv`, rows: payrollCsv(kind, people, slips, showTin) };

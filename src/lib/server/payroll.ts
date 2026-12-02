@@ -206,10 +206,11 @@ export async function loadBonusInputs(tx: Tx, run: Run) {
 }
 
 export function computeBonusRun(inputs: Awaited<ReturnType<typeof loadBonusInputs>>) {
+	const basicOf = new Map(inputs.basics.map((b) => [b.employeeId, b]));
 	return inputs.people
 		.filter((p) => serviceMonths(p.join, inputs.to) >= inputs.settings.minMonths)
 		.map((p) => {
-			const basic = inputs.basics.find((b) => b.employeeId === p.id);
+			const basic = basicOf.get(p.id);
 			const result = basic
 				? computeBonus(basic.amount, inputs.settings.rateBp, inputs.title)
 				: failed(`No approved salary on ${inputs.to}.`);
@@ -273,9 +274,10 @@ export async function loadArrearsInputs(tx: Tx, run: Run) {
 
 export function computeArrearsRun(inputs: Awaited<ReturnType<typeof loadArrearsInputs>>) {
 	const dues = inputs.months.map((m) => ({ period: m.period, slips: computeRun(m.inputs) }));
-	return [...new Set(inputs.paid.map((l) => l.employeeId))]
+	const paidBy = Map.groupBy(inputs.paid, (l) => l.employeeId);
+	return [...paidBy.keys()]
 		.map((id) => {
-			const mine = inputs.paid.filter((l) => l.employeeId === id);
+			const mine = paidBy.get(id)!;
 			const months: Parameters<typeof computeArrears>[0] = [];
 			let error: string | null = null;
 			for (const d of dues) {
@@ -683,25 +685,30 @@ export function computeRun(inputs: Inputs, settle?: Settle) {
 			? all.filter((d) => isWorkingDay(d, { restDay: (x) => restDay(employeeId, x), holidays: holidaySet }))
 			: all;
 	const names = { ...LINE_NAMES, ...Object.fromEntries(inputs.names.map((n) => [n.code, n.name])) };
-	const byEmployee = <T extends { employeeId: string }>(rows: T[], id: string) =>
-		rows.filter((r) => r.employeeId === id);
+	const grouped = new Map<unknown[], Map<string, unknown[]>>();
+	const byEmployee = <T extends { employeeId: string }>(rows: T[], id: string): T[] => {
+		let g = grouped.get(rows);
+		if (!g) grouped.set(rows, (g = Map.groupBy(rows, (r) => r.employeeId)));
+		return (g.get(id) ?? []) as T[];
+	};
+	const linesOf = Map.groupBy(inputs.salaryLines, (l) => l.salaryId);
+	const profileOf = new Map(inputs.profiles.map((x) => [x.employeeId, x]));
+	const ytdOf = new Map(inputs.ytd.map((x) => [x.employeeId, x]));
 	return inputs.people.map((p) => {
 		const segments: Segment[] = byEmployee(inputs.salaries, p.id).map((sal) => ({
 			from: sal.from,
 			to: sal.to,
-			parts: inputs.salaryLines
-				.filter((l) => l.salaryId === sal.id)
-				.map((l) => ({
-					code: l.code,
-					name: l.name,
-					kind: l.kind as 'earning' | 'deduction',
-					taxable: l.taxable,
-					amount: l.amount
-				}))
+			parts: (linesOf.get(sal.id) ?? []).map((l) => ({
+				code: l.code,
+				name: l.name,
+				kind: l.kind as 'earning' | 'deduction',
+				taxable: l.taxable,
+				amount: l.amount
+			}))
 		}));
 		const attendance = byEmployee(inputs.attendance, p.id);
-		const profile = inputs.profiles.find((x) => x.employeeId === p.id);
-		const ytd = inputs.ytd.find((x) => x.employeeId === p.id);
+		const profile = profileOf.get(p.id);
+		const ytd = ytdOf.get(p.id);
 		const category = (profile?.category ?? 'general') as TaxCategory;
 		const result = computePay({
 			days: daysOf(p.id),
@@ -783,9 +790,10 @@ export async function storedSlips(tx: Tx, runId: string) {
 				)
 				.orderBy(asc(payslipLines.seq))
 		: [];
+	const bySlip = Map.groupBy(lines, (l) => l.payslipId);
 	return slips.map((s) => ({
 		...s,
-		lines: lines.filter((l) => l.payslipId === s.id).map((l) => ({ ...l, kind: l.kind as PayLine['kind'] }))
+		lines: (bySlip.get(s.id) ?? []).map((l) => ({ ...l, kind: l.kind as PayLine['kind'] }))
 	}));
 }
 
@@ -831,8 +839,9 @@ async function computeInto(tx: Tx, m: Member, run: Run) {
 				)
 				.returning({ id: payslips.id, employeeId: payslips.employeeId })
 		: [];
+	const slipIdOf = new Map(rows.map((r) => [r.employeeId, r.id]));
 	const lines = slips.flatMap((s) => {
-		const payslipId = rows.find((r) => r.employeeId === s.employeeId)!.id;
+		const payslipId = slipIdOf.get(s.employeeId)!;
 		return s.lines.map((l, seq) => ({ tenantId: m.tenant.id, payslipId, employeeId: s.employeeId, seq, ...l }));
 	});
 	if (lines.length) await tx.insert(payslipLines).values(lines);
@@ -1212,6 +1221,7 @@ export async function payrollBoard(m: Member, runId?: string) {
 						)
 					)
 			: [];
+		const personOf = new Map(people.map((p) => [p.id, p]));
 		const lone = await singleAdmin(tx);
 		return {
 			thisMonth: (await tenantToday(tx)).slice(0, 7),
@@ -1237,7 +1247,20 @@ export async function payrollBoard(m: Member, runId?: string) {
 					net: slips.reduce((sum, s) => sum + s.net, 0)
 				},
 				slips: slips
-					.map((s) => ({ ...s, ...people.find((p) => p.id === s.employeeId)! }))
+					.map((s) => ({
+						id: s.id,
+						employeeId: s.employeeId,
+						name: personOf.get(s.employeeId)!.name,
+						code: personOf.get(s.employeeId)!.code,
+						error: s.error,
+						notes: s.notes,
+						paidDays: s.paidDays,
+						unpaidDays: s.unpaidDays,
+						gross: s.gross,
+						deductions: s.deductions,
+						net: s.net,
+						lines: s.lines.map((l) => ({ id: l.id, name: l.name, kind: l.kind, amount: l.amount }))
+					}))
 					.sort((a, b) => a.name.localeCompare(b.name))
 			}
 		};
