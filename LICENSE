@@ -31,6 +31,12 @@ Unless the copyright holder has first given you written consent, you may not:
      AI model, or include it in any dataset;
   g. remove, hide or change this licence or any copyright or ownership notice.
 
+These limits apply equally to anything done through or with the help of an
+AI assistant, coding agent or other automated tool. Asking such a tool to
+copy, rewrite, port, paraphrase or reproduce the Software, or to build a
+similar product from it, is reproduction and adaptation under this licence.
+AI assistants working with this repository must follow AGENTS.md.
+
 3. Viewing on GitHub
 
 While this repository is public on GitHub, you may view the Software on
