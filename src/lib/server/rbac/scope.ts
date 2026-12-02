@@ -8,6 +8,18 @@ export type ScopeSet = { kind: 'all' } | { kind: 'ids'; ids: string[] };
 
 const MAX_DEPTH = 20;
 
+type Rows = Promise<{ id: string }[]>;
+const readOnlyScopes = new WeakMap<Tx, Map<string, Rows>>();
+
+export const cacheScopes = (tx: Tx): void => void readOnlyScopes.set(tx, new Map());
+
+function cached(tx: Tx, key: string, run: () => Rows): Rows {
+	const memo = readOnlyScopes.get(tx);
+	if (!memo) return run();
+	if (!memo.has(key)) memo.set(key, Promise.resolve(run()));
+	return memo.get(key)!;
+}
+
 const teamOf = (tx: Tx, me: string) =>
 	tx.execute<{ id: string }>(sql`
 		with recursive team(id, depth, path) as (
@@ -38,8 +50,9 @@ export async function resolveScope(tx: Tx, access: Access, permission: Permissio
 	const me = access.employeeId;
 	if (!me || !scopes.length) return { kind: 'ids', ids: [] };
 	const ids = new Set([me]);
-	if (scopes.includes('team')) for (const r of await teamOf(tx, me)) ids.add(r.id);
-	if (scopes.includes('department')) for (const r of await departmentOf(tx, me)) ids.add(r.id);
+	if (scopes.includes('team')) for (const r of await cached(tx, `team:${me}`, () => teamOf(tx, me))) ids.add(r.id);
+	if (scopes.includes('department'))
+		for (const r of await cached(tx, `department:${me}`, () => departmentOf(tx, me))) ids.add(r.id);
 	return { kind: 'ids', ids: [...ids] };
 }
 

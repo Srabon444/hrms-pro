@@ -12,7 +12,8 @@ import {
 import { addOrgItem } from '../../src/lib/server/org';
 import { seedTenant } from '../../src/lib/server/platform/tenants';
 import type { Access } from '../../src/lib/server/rbac/access';
-import { resolveScope } from '../../src/lib/server/rbac/scope';
+import { cacheScopes, resolveScope } from '../../src/lib/server/rbac/scope';
+import { sql } from 'drizzle-orm';
 import { withTenant, type TenantCtx } from '../../src/lib/server/tenancy';
 import { createTenant, TEST_LOCALE } from './helpers';
 
@@ -104,6 +105,25 @@ describe('employee scope', () => {
 		} finally {
 			await ownerPool().sql`update employees set manager_id = null where id = ${ids.head}`;
 		}
+	});
+
+	it('reuses the team tree only in a transaction marked read-only', async () => {
+		const head = access(ids.head, { 'employee.read': ['team'] });
+		const teamAfterMove = async (cached: boolean) => {
+			let team: string[] = [];
+			await withTenant(ctx, async (tx) => {
+				if (cached) cacheScopes(tx);
+				await resolveScope(tx, head, 'employee.read');
+				await tx.execute(sql`update employees set manager_id = null where id = ${ids.dev}`);
+				const s = await resolveScope(tx, head, 'employee.read');
+				team = s.kind === 'ids' ? s.ids : [];
+				tx.rollback();
+			}).catch(() => {});
+			return team.includes(ids.junior);
+		};
+		expect(await teamAfterMove(true)).toBe(true);
+		expect(await teamAfterMove(false)).toBe(false);
+		expect(await visible(head)).toEqual(['dev', 'head', 'junior']);
 	});
 });
 

@@ -10,17 +10,35 @@ type Pool = { sql: postgres.Sql; db: Db };
 
 const pools = new Map<string, Pool>();
 
+function prepareStatements<S extends postgres.Sql | postgres.TransactionSql>(sql: S): S {
+	const unsafe = sql.unsafe;
+	sql.unsafe = ((query: string, args?: postgres.ParameterOrJSON<never>[], options?: postgres.UnsafeQueryOptions) =>
+		unsafe(query, args, { ...options, prepare: true })) as S['unsafe'];
+	if ('begin' in sql) {
+		const begin = sql.begin;
+		sql.begin = ((...args: unknown[]) => {
+			const fn = args.pop() as (tx: postgres.TransactionSql) => unknown;
+			return (begin as (...a: unknown[]) => Promise<unknown>)(...args, (tx: postgres.TransactionSql) =>
+				fn(prepareStatements(tx))
+			);
+		}) as typeof sql.begin;
+	}
+	return sql;
+}
+
 function pool(name: 'app' | 'auth' | 'owner', url: string | undefined, max: number): Pool {
 	const existing = pools.get(name);
 	if (existing) return existing;
 	if (!url) throw new Error(`Database URL for pool "${name}" is not configured`);
-	const sql = postgres(url, {
-		max,
-		idle_timeout: 30,
-		connect_timeout: 10,
-		onnotice: () => {},
-		connection: { application_name: `hrms-${name}` }
-	});
+	const sql = prepareStatements(
+		postgres(url, {
+			max,
+			idle_timeout: 30,
+			connect_timeout: 10,
+			onnotice: () => {},
+			connection: { application_name: `hrms-${name}` }
+		})
+	);
 	const created = { sql, db: drizzle(sql, { schema, casing: 'snake_case' }) };
 	pools.set(name, created);
 	return created;

@@ -15,7 +15,7 @@ import { myMeals } from './meal-orders';
 import { modulesOn } from './modules';
 import { canSeePayroll } from './payroll';
 import { can, userCtx, type Access, type requireMember } from './rbac/access';
-import { resolveScope, scopeWhere } from './rbac/scope';
+import { cacheScopes, resolveScope, scopeWhere } from './rbac/scope';
 import { reportCtx } from './reports';
 import { headcountReport } from './reports/people';
 import { readSettings, tenantCurrency } from './settings';
@@ -99,6 +99,7 @@ export async function homeDashboard(m: ReturnType<typeof requireMember>) {
 	const home = await withTenant(
 		userCtx(m, { salaryAll: can(a, 'salary.approve'), payrollAll: payroll }),
 		async (tx) => {
+			cacheScopes(tx);
 			const today = await tenantToday(tx);
 			const approvals = await pendingApprovals(tx, a);
 			const own = a.employeeId && can(a, 'leave.request') ? await ownBalances(tx, a) : null;
