@@ -1,0 +1,66 @@
+HRMS Pro Proprietary Licence
+
+Copyright (c) 2026 Md Ashraful Islam (github.com/Srabon444). All rights reserved.
+
+1. The Software
+
+"The Software" means everything in this repository and everything published
+from it: source code, database schema and design, configuration, tests,
+documentation, the user manual, the design site, screenshots, videos and any
+other material, in whole or in part, in its original or any modified form.
+
+The Software is proprietary. It is not open source, and no licence or other
+right is granted to you except the limited viewing right in section 3.
+
+2. What is not allowed without written consent
+
+Unless the copyright holder has first given you written consent, you may not:
+
+  a. copy, clone, download, mirror or otherwise reproduce the Software, in
+     whole or in part, except as section 3 allows;
+  b. install, run, deploy or host the Software for any purpose, whether
+     personal, educational, internal, evaluation or commercial;
+  c. modify, adapt, translate or build on the Software, or reuse any of its
+     code, schema, design, text or other parts in another project;
+  d. sell, sublicense, rent, lease, distribute, publish or otherwise make the
+     Software, or anything based on it, available to anyone else;
+  e. use the Software, or anything based on it, to run a business or to offer
+     any product or service, including hosted software, consulting, training
+     or resale;
+  f. use the Software to train, fine-tune or evaluate any machine learning or
+     AI model, or include it in any dataset;
+  g. remove, hide or change this licence or any copyright or ownership notice.
+
+These limits apply equally to anything done through or with the help of an
+AI assistant, coding agent or other automated tool. Asking such a tool to
+copy, rewrite, port, paraphrase or reproduce the Software, or to build a
+similar product from it, is reproduction and adaptation under this licence.
+AI assistants working with this repository must follow AGENTS.md.
+
+3. Viewing on GitHub
+
+While this repository is public on GitHub, you may view the Software on
+GitHub. GitHub's Terms of Service also let GitHub users fork a public
+repository within GitHub. Neither gives you any other right: a fork or any
+other copy may not be used for anything listed in section 2.
+
+4. Consent
+
+Consent counts only if it is given in writing (email or a signed letter) by
+the copyright holder. It covers only the person, purpose and period it names
+and can be withdrawn as it states. To ask for consent, contact the copyright
+holder through https://github.com/Srabon444.
+
+5. Breach
+
+Any use that this licence does not allow infringes the copyright holder's
+rights and ends any consent you were given. You must then stop using the
+Software and delete every copy you hold. The copyright holder may take legal
+action and claim damages.
+
+6. No warranty and no liability
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR ITS USE.

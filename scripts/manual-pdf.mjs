@@ -17,7 +17,7 @@ await page.pdf({
 	displayHeaderFooter: true,
 	headerTemplate: '<span></span>',
 	footerTemplate:
-		'<div style="width:100%;font-size:8px;color:#55665f;padding:0 16mm;display:flex;justify-content:space-between"><span>HRMS Pro user manual</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>'
+		'<div style="width:100%;font-size:8px;color:#55665f;padding:0 16mm;display:flex;justify-content:space-between"><span>HRMS Pro user manual · © 2026 Md Ashraful Islam. All rights reserved.</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>'
 });
 await browser.close();
 process.stdout.write('site/hrms-pro-manual.pdf written\n');
