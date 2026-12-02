@@ -1,7 +1,7 @@
 {
 	"extends": "$app/tsconfig",
 	"include": ["src", "tests", "*"],
-	"exclude": ["src/service-worker"],
+	"exclude": ["src/service-worker", "tests/load/flows.js"],
 	"compilerOptions": {
 		"strict": true,
 		"sourceMap": true
