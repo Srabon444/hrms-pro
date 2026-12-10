@@ -40,6 +40,10 @@ docker compose --profile app up -d --build
 `migrate` runs first; `app` and `worker` start only after it succeeds. Set real secrets in the environment before this;
 the compose defaults are for development.
 
+Release images are published as `srbon444/hrms-pro` on Docker Hub, tagged `latest`, the build date and the git commit.
+The same image runs every role: `node build` for the app, `node --import tsx src/worker.ts` for the worker and
+`npx tsx src/cli.ts migrate` for migrations. Running it needs the owner's written consent; see `LICENSE`.
+
 ## Configuration
 
 Every variable is validated at startup (`src/lib/server/config.ts`); a bad value stops the process with the name of the
