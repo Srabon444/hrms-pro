@@ -1,7 +1,14 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closePools } from '../../src/lib/server/db';
-import { employees, employeeTaxProfiles, memberships, taxSlabs, taxYears } from '../../src/lib/server/db/schema';
+import {
+	employees,
+	employeeTaxProfiles,
+	memberships,
+	taxSlabs,
+	taxYears,
+	tenantSettings
+} from '../../src/lib/server/db/schema';
 import { createEmployee, EMPLOYMENT_FIELDS, PROFILE_FIELDS } from '../../src/lib/server/employees';
 import { addMember, seedTenant } from '../../src/lib/server/platform/tenants';
 import { loadAccess, userCtx, type requireMember } from '../../src/lib/server/rbac/access';
@@ -12,7 +19,8 @@ import {
 	startTaxYear,
 	taxBoard,
 	taxCtx,
-	taxRule
+	taxRule,
+	useTaxLaw
 } from '../../src/lib/server/tax';
 import { systemCtx, withTenant } from '../../src/lib/server/tenancy';
 import { DEFAULT_TAX_YEAR, fiscalYearOf } from '../../src/lib/tax';
@@ -111,7 +119,7 @@ describe('tax years', () => {
 				exemptionDivisor: 3,
 				confirmedAt: null
 			});
-			expect(await tx.select().from(taxSlabs).where(eq(taxSlabs.taxYearId, first))).toHaveLength(28);
+			expect(await tx.select().from(taxSlabs).where(eq(taxSlabs.taxYearId, first))).toHaveLength(24);
 		});
 		expect(await withTenant(sys(), (tx) => taxRule(tx, '2025-26', 'general'))).toBeNull();
 
@@ -152,6 +160,31 @@ describe('tax years', () => {
 		]);
 		const [y] = await withTenant(sys(), (tx) => tx.select().from(taxYears).where(eq(taxYears.id, id)));
 		expect(y.confirmedByUserId).toBe(who.admin.user.userId);
+	});
+});
+
+describe('Finance Act rules', () => {
+	it('flags saved rules that differ, replaces them on request and asks for a new confirmation', async () => {
+		const board = (fy: string) => withTenant(taxCtx(who.admin), (tx) => taxBoard(tx, who.admin, fy));
+		const id = (await yearId('2026-27'))!;
+		expect((await board('2026-27')).law).toEqual({ name: 'Finance Act 2026', followed: false });
+		await useTaxLaw(who.admin, { taxYearId: id });
+		const after = await board('2026-27');
+		expect(after.law).toEqual({ name: 'Finance Act 2026', followed: true });
+		expect(after.year).toMatchObject({ ...DEFAULT_TAX_YEAR, confirmedAt: null });
+		expect(await withTenant(sys(), (tx) => taxRule(tx, '2026-27', 'general'))).toBeNull();
+
+		expect(await code(useTaxLaw(who.admin, { taxYearId: crypto.randomUUID() }))).toBe('not_found');
+		await withTenant(sys(), (tx) => tx.update(tenantSettings).set({ currency: 'USD' }));
+		expect((await board('2026-27')).law).toBeNull();
+		expect(await code(useTaxLaw(who.admin, { taxYearId: id }))).toBe('not_covered');
+		await withTenant(sys(), (tx) => tx.update(tenantSettings).set({ currency: 'BDT' }));
+		const later = await startTaxYear(who.admin, { fy: '2027-28' });
+		expect((await board('2027-28')).law).toBeNull();
+		expect(await code(useTaxLaw(who.admin, { taxYearId: later }))).toBe('not_covered');
+		await withTenant(sys(), (tx) => tx.delete(taxYears).where(eq(taxYears.id, later)));
+		await saveTaxYear(who.admin, rules(id, { bands_general: '200000 0\nrest 15' }));
+		await confirmTaxYear(who.admin, { taxYearId: id });
 	});
 });
 

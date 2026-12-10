@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { CURRENCIES, employeeShare, instalmentPlan, mealCharge, money, poishaOf, taka, unit } from './money';
+import { CURRENCIES, employeeShare, instalmentPlan, mealCharge, money, poishaOf, shownCell, taka, unit } from './money';
 
 it('converts taka text to whole poisha and back', () => {
 	expect(['0.29', '12', '12.5', '12.05', '99999.99'].map(poishaOf)).toEqual([29, 1200, 1250, 1205, 9999999]);
@@ -30,9 +30,28 @@ it('splits a loan into whole-taka instalments with the remainder last', () => {
 });
 
 it('formats money with the tenant currency, falling back to the code for currencies without a glyph', () => {
-	expect(money(1234550, 'BDT')).toBe('৳12345.50');
+	expect(money(1234550, 'BDT')).toBe('৳12,345.50');
 	expect(money(5, 'USD')).toBe('$0.05');
 	expect(money(100, 'INR')).toBe('INR 1.00');
 	expect([unit('EUR'), unit('GBP'), unit('AED')]).toEqual(['€', '£', 'AED']);
 	expect(Object.keys(CURRENCIES)).toContain('NPR');
+});
+
+it('groups amounts in lakhs where people count in lakhs and in thousands elsewhere', () => {
+	expect(money(1234567890, 'BDT')).toBe('৳1,23,45,678.90');
+	expect(money(1234567890, 'INR')).toBe('INR 1,23,45,678.90');
+	expect(money(1234567890, 'USD')).toBe('$12,345,678.90');
+	expect(money(99999, 'BDT')).toBe('৳999.99');
+	expect(money(-1234500, 'BDT')).toBe('৳-12,345.00');
+});
+
+it('groups only the money cells of a report', () => {
+	expect(shownCell('125000.50', true, 'BDT')).toBe('1,25,000.50');
+	expect(shownCell('0.00', true, 'BDT')).toBe('0.00');
+	expect(shownCell('125000', undefined, 'BDT')).toBe('125000');
+	expect([shownCell(null, true, 'BDT'), shownCell(undefined, true, 'BDT'), shownCell(0, undefined, 'BDT')]).toEqual([
+		null,
+		null,
+		0
+	]);
 });

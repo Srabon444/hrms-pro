@@ -85,6 +85,7 @@ const typeForm = (t: Awaited<ReturnType<typeof typeId>>, extra: Record<string, s
 	carryCap: String(t.carryCap),
 	maxConsecutive: '',
 	minNoticeDays: String(t.minNoticeDays),
+	backdateDays: String(t.backdateDays),
 	gender: t.gender ?? '',
 	...(t.paid ? { paid: 'on' } : {}),
 	...(t.proRata ? { proRata: 'on' } : {}),

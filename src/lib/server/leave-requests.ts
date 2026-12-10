@@ -91,8 +91,16 @@ export async function requestLeave(m: Member, raw: Record<string, string>, attac
 			throw new AppError('outside_year', `Leave must fall in this fiscal year, ${year.start} to ${year.end}.`, 400);
 		if (input.startDate < e.joinDate || (e.exitDate && input.endDate > e.exitDate))
 			throw new AppError('outside_employment', 'Leave must fall between your join date and last day.', 400);
-		if (input.startDate < addDays(today, t.minNoticeDays))
+		if (t.minNoticeDays && input.startDate < addDays(today, t.minNoticeDays))
 			throw new AppError('short_notice', `Ask for ${t.name} at least ${plural(t.minNoticeDays)} ahead.`, 400);
+		if (input.startDate < addDays(today, -t.backdateDays))
+			throw new AppError(
+				'too_late',
+				t.backdateDays
+					? `${t.name} can start at most ${plural(t.backdateDays)} ago, on ${addDays(today, -t.backdateDays)} or later.`
+					: `${t.name} cannot start in the past.`,
+				400
+			);
 		if (
 			!t.duringProbation &&
 			(e.status === 'probation' || (!!e.probationEndDate && input.startDate <= e.probationEndDate))

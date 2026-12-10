@@ -15,6 +15,7 @@ import {
 	pipelineStages,
 	reviews,
 	ticketCategories,
+	tenantSettings,
 	timesheets
 } from './db/schema';
 import { saveAnnouncement } from './announcements';
@@ -595,6 +596,7 @@ export async function seedDemo(
 		weekendDays: ['5', '6'],
 		employeeCodePrefix: 'NL-'
 	});
+	await withTenant(sys, (tx) => tx.update(tenantSettings).set({ absenceUnpaid: true }));
 
 	const org = {
 		department: {} as Record<string, string>,

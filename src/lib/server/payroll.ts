@@ -272,8 +272,8 @@ export async function loadArrearsInputs(tx: Tx, run: Run) {
 	};
 }
 
-export function computeArrearsRun(inputs: Awaited<ReturnType<typeof loadArrearsInputs>>) {
-	const dues = inputs.months.map((m) => ({ period: m.period, slips: computeRun(m.inputs) }));
+export function computeArrearsRun(inputs: Awaited<ReturnType<typeof loadArrearsInputs>>, currency: string) {
+	const dues = inputs.months.map((m) => ({ period: m.period, slips: computeRun(m.inputs, currency) }));
 	const paidBy = Map.groupBy(inputs.paid, (l) => l.employeeId);
 	return [...paidBy.keys()]
 		.map((id) => {
@@ -297,7 +297,7 @@ export async function loadPayrollInputs(tx: Tx, run: Run) {
 	const fy = fiscalYearOf(from);
 	const months = fiscalMonths(fy);
 	const final = run.runType === 'final';
-	const [settings] = await tx
+	const [{ absenceUnpaid, ...rules }] = await tx
 		.select({
 			weekendDays: tenantSettings.weekendDays,
 			basis: tenantSettings.payrollProrationBasis,
@@ -306,9 +306,11 @@ export async function loadPayrollInputs(tx: Tx, run: Run) {
 			pfEmployeeRateBp: tenantSettings.pfEmployeeRateBp,
 			pfEmployerRateBp: tenantSettings.pfEmployerRateBp,
 			overtimeRateBp: tenantSettings.overtimeRateBp,
-			overtimeMonthlyHours: tenantSettings.overtimeMonthlyHours
+			overtimeMonthlyHours: tenantSettings.overtimeMonthlyHours,
+			absenceUnpaid: tenantSettings.absenceUnpaid
 		})
 		.from(tenantSettings);
+	const settings = { ...rules, ...(absenceUnpaid ? {} : { absenceUnpaid }) };
 	const people = await tx
 		.select({
 			id: employees.id,
@@ -471,7 +473,7 @@ export async function loadPayrollInputs(tx: Tx, run: Run) {
 					: and(
 							eq(mealBills.status, 'issued'),
 							eq(mealBills.billingMode, 'payroll'),
-							lte(mealBills.period, addMonths(run.period, -(settings?.mealLag ?? 1)))
+							lte(mealBills.period, addMonths(run.period, -settings.mealLag))
 						),
 				gt(sql`${mealBills.total} - ${mealBills.paid}`, 0),
 				claimable(mealBills.payrollRunId)
@@ -647,7 +649,7 @@ export async function loadFinalInputs(tx: Tx, run: Run) {
 	};
 }
 
-export function computeFinalRun(inputs: Awaited<ReturnType<typeof loadFinalInputs>>) {
+export function computeFinalRun(inputs: Awaited<ReturnType<typeof loadFinalInputs>>, currency: string) {
 	const f = inputs.final;
 	const p = inputs.people[0];
 	if (!p?.exit || p.exit.slice(0, 7) !== inputs.period)
@@ -658,7 +660,7 @@ export function computeFinalRun(inputs: Awaited<ReturnType<typeof loadFinalInput
 			}
 		];
 	const months = serviceMonths(p.join, addDays(p.exit, 1));
-	return computeRun(inputs, {
+	return computeRun(inputs, currency, {
 		salaryPaid: f.salaryPaid,
 		leave: f.leave,
 		serviceYears: Math.floor(months / 12),
@@ -673,7 +675,7 @@ export function computeFinalRun(inputs: Awaited<ReturnType<typeof loadFinalInput
 	});
 }
 
-export function computeRun(inputs: Inputs, settle?: Settle) {
+export function computeRun(inputs: Inputs, currency: string, settle?: Settle) {
 	const { from, to } = periodRange(inputs.period);
 	const s = inputs.settings;
 	const holidaySet = new Set(inputs.offDays);
@@ -711,13 +713,14 @@ export function computeRun(inputs: Inputs, settle?: Settle) {
 		const ytd = ytdOf.get(p.id);
 		const category = (profile?.category ?? 'general') as TaxCategory;
 		const result = computePay({
+			currency,
 			days: daysOf(p.id),
 			join: p.join,
 			exit: p.exit,
 			segments,
 			unpaid: [
 				...attendance
-					.filter((a) => a.status === 'absent' || a.status === 'half_day')
+					.filter((a) => s.absenceUnpaid !== false && (a.status === 'absent' || a.status === 'half_day'))
 					.map((a) => ({ date: a.date, days: a.status === 'absent' ? 1 : 0.5 })),
 				...byEmployee(inputs.unpaidLeave, p.id).map((l) => ({
 					date: l.date,
@@ -798,20 +801,21 @@ export async function storedSlips(tx: Tx, runId: string) {
 }
 
 async function compute(tx: Tx, run: Run) {
+	const currency = await tenantCurrency(tx);
 	if (run.runType === 'bonus') {
 		const inputs = await loadBonusInputs(tx, run);
 		return { inputs, slips: computeBonusRun(inputs), snapshot: null };
 	}
 	if (run.runType === 'arrears') {
 		const inputs = await loadArrearsInputs(tx, run);
-		return { inputs, slips: computeArrearsRun(inputs), snapshot: null };
+		return { inputs, slips: computeArrearsRun(inputs, currency), snapshot: null };
 	}
 	if (run.runType === 'final') {
 		const inputs = await loadFinalInputs(tx, run);
-		return { inputs, slips: computeFinalRun(inputs), snapshot: null };
+		return { inputs, slips: computeFinalRun(inputs, currency), snapshot: null };
 	}
 	const inputs = await loadPayrollInputs(tx, run);
-	return { inputs, slips: computeRun(inputs), snapshot: inputs.settings };
+	return { inputs, slips: computeRun(inputs, currency), snapshot: inputs.settings };
 }
 
 async function computeInto(tx: Tx, m: Member, run: Run) {

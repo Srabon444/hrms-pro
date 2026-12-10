@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { authPool, closePools } from '../../src/lib/server/db';
 import { employees, invitations, memberships } from '../../src/lib/server/db/schema';
@@ -242,5 +242,27 @@ describe('linking members to employee records', () => {
 				.where(and(eq(invitations.email, 'linked@members.test'), isNull(invitations.revokedAt)))
 		);
 		expect(open).toEqual([]);
+	});
+
+	it('lists a person by the name on their employee record, or by their account name without one', async () => {
+		const owner = await actorFor(await member(['owner']));
+		const staff = await member([]);
+		const listed = async () =>
+			withTenant(systemCtx(tenant.id), async (tx) => {
+				const rows = await tx.execute<{ name: string }>(
+					sql`select name from tenant_users where membership_id = ${staff.id}`
+				);
+				return rows[0].name;
+			});
+		const account = await listed();
+		const rec = await employee();
+		await linkEmployee(owner, staff.id, rec);
+		const [{ fullName }] = await withTenant(systemCtx(tenant.id), (tx) =>
+			tx.select({ fullName: employees.fullName }).from(employees).where(eq(employees.id, rec))
+		);
+		expect(fullName).not.toBe(account);
+		expect(await listed()).toBe(fullName);
+		await linkEmployee(owner, staff.id, null);
+		expect(await listed()).toBe(account);
 	});
 });

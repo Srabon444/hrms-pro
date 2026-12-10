@@ -7,6 +7,13 @@ import { hashPassword, passwordProblem } from './password';
 
 export const emailSchema = z.string().trim().toLowerCase().pipe(z.email().max(254));
 
+export const userNameSchema = z
+	.string()
+	.trim()
+	.min(1, 'Enter your name.')
+	.max(120, 'Keep the name under 120 characters.')
+	.refine((n) => !/\p{Cc}/u.test(n), 'Use plain text for the name.');
+
 export type NewUser = { email: string; name: string; password: string; isPlatformAdmin?: boolean };
 
 export async function createUser(input: NewUser): Promise<string> {

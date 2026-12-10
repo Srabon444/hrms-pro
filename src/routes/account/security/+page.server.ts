@@ -1,4 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
+import { z } from 'zod';
 import { API_REAUTH_MINUTES } from '#lib/server/api-keys.ts';
 import { setSessionCookies } from '#lib/server/auth/cookies.ts';
 import {
@@ -6,7 +7,8 @@ import {
 	changePassword,
 	confirmRecentAuth,
 	confirmTotpEnrolment,
-	disableTotp
+	disableTotp,
+	renameUser
 } from '#lib/server/auth/service.ts';
 import { recentlyAuthed, requireRecentAuth } from '#lib/server/auth/session.ts';
 import { actionError, field } from '#lib/server/http/forms.ts';
@@ -19,6 +21,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	return {
 		totpEnabled: locals.user.totpEnabled,
 		email: locals.user.email,
+		name: locals.user.name,
 		required: url.searchParams.has('required'),
 		locked: !!locals.user.ssoTenantId,
 		links: await ssoLinks(locals.user.userId),
@@ -35,6 +38,17 @@ const signedIn = (locals: App.Locals) => {
 };
 
 export const actions: Actions = {
+	name: async ({ request, locals }) => {
+		if (!locals.user) redirect(303, '/login');
+		const form = await request.formData();
+		try {
+			locals.user = { ...locals.user, name: await renameUser(locals.user.userId, field(form, 'name')) };
+		} catch (err) {
+			if (err instanceof z.ZodError) return fail(400, { message: err.issues[0].message });
+			return actionError(err, locals.requestId);
+		}
+		return { renamed: true };
+	},
 	reauth: async ({ request, locals }) => {
 		const user = signedIn(locals);
 		const form = await request.formData();

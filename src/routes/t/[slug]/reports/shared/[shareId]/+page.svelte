@@ -19,4 +19,4 @@
 	<a class="text-brand-700 underline" href={`${base}?format=csv`}>Download CSV</a>
 	<a class="text-brand-700 underline" href={`${base}?format=pdf`}>Download PDF</a>
 </div>
-<ReportTables sections={r.sections} />
+<ReportTables sections={r.sections} currency={r.currency ?? data.currency} />

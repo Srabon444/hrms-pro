@@ -15,6 +15,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		settings: {
 			payrollProrationBasis: s.payrollProrationBasis,
 			latePolicyCount: s.latePolicyCount,
+			absenceUnpaid: s.absenceUnpaid,
 			mealPayrollLagMonths: s.mealPayrollLagMonths,
 			pfEmployeeRate: taka(s.pfEmployeeRateBp),
 			pfEmployerRate: taka(s.pfEmployerRateBp),

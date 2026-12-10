@@ -23,7 +23,7 @@
 		{#if data.user.isPlatformAdmin}
 			<a href="/platform" class="text-sm font-semibold text-brand-600 hover:underline">Platform admin</a>
 		{/if}
-		<a href="/account/security" class="text-sm text-brand-600 hover:underline">Account security</a>
+		<a href="/account/security" class="text-sm text-brand-600 hover:underline">My account</a>
 		<form method="POST" action="/logout" class="ml-auto">
 			<Button type="submit" variant="secondary">Sign out</Button>
 		</form>

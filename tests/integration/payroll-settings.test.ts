@@ -40,6 +40,9 @@ it('stores payroll settings in basis points and refuses values out of range', as
 	]);
 	expect([s.bonusRateBp, s.bonusMinServiceMonths, s.arrearsLookbackMonths]).toEqual([15050, 6, 6]);
 	expect([s.gratuityDaysPerYear, s.gratuityMinYears, s.pfVestingMonths]).toEqual([45, 3, 36]);
+	expect(s.absenceUnpaid).toBe(false);
+	expect(await reason({ ...valid, absenceUnpaid: 'on' })).toBe('ok');
+	expect((await withTenant(systemCtx(tenant.id), readSettings)).absenceUnpaid).toBe(true);
 	expect(await reason({ ...valid, gratuityDaysPerYear: '91' })).toBe('Gratuity is 0 to 90 days of basic per year.');
 	expect(await reason({ ...valid, gratuityDaysPerYear: '-1' })).toBe('Gratuity is 0 to 90 days of basic per year.');
 	expect(await reason({ ...valid, gratuityMinYears: '41' })).toBe('Years before gratuity must be 0 to 40.');

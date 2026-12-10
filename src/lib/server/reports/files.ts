@@ -1,3 +1,4 @@
+import { shownCell } from '../../money';
 import { toCsv } from '../csv';
 import { pdfDoc, write } from '../pdf';
 import type { Cell, Report } from './types';
@@ -55,7 +56,7 @@ export function reportPdf(company: string, r: Report): Promise<Uint8Array> {
 		};
 		line(s.columns.map((c) => c.label));
 		if (!s.rows.length) line(['Nothing in this period.', ...s.columns.slice(1).map(() => '')]);
-		for (const row of s.rows) line(s.columns.map((c) => text(row.cells[c.key] ?? null)));
+		for (const row of s.rows) line(s.columns.map((c) => text(shownCell(row.cells[c.key], c.money, r.currency ?? ''))));
 		y += 12;
 	}
 	doc.end();

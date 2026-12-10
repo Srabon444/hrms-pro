@@ -37,6 +37,7 @@ export const leaveTypes = pgTable(
 		encashable: boolean().notNull().default(false),
 		maxConsecutive: smallint(),
 		minNoticeDays: smallint().notNull().default(0),
+		backdateDays: smallint().notNull().default(0),
 		halfDayAllowed: boolean().notNull().default(true),
 		gender: text(),
 		duringProbation: boolean().notNull().default(true),
@@ -54,6 +55,7 @@ export const leaveTypes = pgTable(
 		check('leave_types_accrual_ck', sql`${t.accrual} in ('yearly','monthly','none')`),
 		check('leave_types_consecutive_ck', sql`${t.maxConsecutive} is null or ${t.maxConsecutive} between 1 and 366`),
 		check('leave_types_notice_ck', sql`${t.minNoticeDays} between 0 and 365`),
+		check('leave_types_backdate_ck', sql`${t.backdateDays} between 0 and 365`),
 		check('leave_types_gender_ck', sql`${t.gender} is null or ${t.gender} in ('female','male')`)
 	]
 );

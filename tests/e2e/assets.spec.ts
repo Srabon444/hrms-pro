@@ -46,5 +46,5 @@ test('IT registers a laptop, hands it to an employee who sees it, then takes it 
 	await back.getByRole('button', { name: 'Close out' }).click();
 	await expect(page.getByRole('status')).toHaveText('Asset closed out.');
 	await expect(page.getByText('Laptop · In repair')).toBeVisible();
-	await expect(page.getByTestId('asset-history')).toHaveText([/returned .* \(Damaged\) · charged ৳2000\.00/]);
+	await expect(page.getByTestId('asset-history')).toHaveText([/returned .* \(Damaged\) · charged ৳2,000\.00/]);
 });

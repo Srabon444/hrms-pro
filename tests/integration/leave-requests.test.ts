@@ -171,6 +171,7 @@ beforeAll(async () => {
 	ids.probie = await hire('Pr Probie', { status: 'probation' });
 	ids.soon = await hire('So Soon', { probationEndDate: D });
 	ids.kid = await hire('Ki Kid', { managerId: ids.peer });
+	ids.ill = await hire('Il Ill');
 	await withTenant(sys(), async (tx) => {
 		const [dept] = await tx
 			.insert(departments)
@@ -184,7 +185,20 @@ beforeAll(async () => {
 	await member('big', ['line_manager'], ids.big);
 	await member('boss', ['line_manager'], ids.boss);
 	await member('hr', ['hr_admin'], ids.hrEmp);
-	for (const k of ['head', 'staff', 'peer', 'orphan', 'loner', 'stranger', 'joiner', 'leaver', 'probie', 'soon', 'kid'])
+	for (const k of [
+		'head',
+		'staff',
+		'peer',
+		'orphan',
+		'loner',
+		'stranger',
+		'joiner',
+		'leaver',
+		'probie',
+		'soon',
+		'kid',
+		'ill'
+	])
 		await member(k, [], ids[k]);
 	await member('ghost', [], null);
 	await member('payroll', ['payroll_officer'], null);
@@ -225,6 +239,33 @@ describe('leave requests', () => {
 		} as unknown as Member;
 		expect(await code(requestLeave(limited, { leaveTypeId: type.casual, startDate: D, reason: '' }))).toBe('forbidden');
 		expect(await withTenant(sys(), (tx) => tx.select().from(leaveRequests))).toEqual([]);
+	});
+
+	it('takes sick leave for days already passed, up to the limit of the type, and names the limit when it refuses', async () => {
+		const startMonth = (n: number) =>
+			withTenant(sys(), (tx) => tx.update(tenantSettings).set({ fiscalYearStartMonth: n }));
+		const worked = (n: number) => {
+			let d = addDays(today, -n);
+			while (weekday(d) === 5 || weekday(d) === 6) d = addDays(d, -1);
+			return d;
+		};
+		const message = (p: Promise<unknown>) => p.then(() => 'ok').catch((e: { message: string }) => e.message);
+		await startMonth(((month + 5) % 12) + 1);
+		const past = worked(3);
+		expect(await message(ask('ill', { leaveTypeId: type.sick, startDate: past }))).toBe('ok');
+		const sick = await latest('ill');
+		expect([sick.startDate, sick.days]).toEqual([past, 1]);
+		await decide('hr', sick.id);
+		expect((await latest('ill')).status).toBe('approved');
+		expect(await message(ask('ill', { leaveTypeId: type.sick, startDate: addDays(today, -31) }))).toBe(
+			`Sick leave can start at most 30 days ago, on ${addDays(today, -30)} or later.`
+		);
+		expect(await message(ask('ill', { startDate: addDays(today, -1) }))).toBe('Casual leave cannot start in the past.');
+		expect(await code(ask('ill', { startDate: addDays(today, -1) }))).toBe('too_late');
+		expect(await message(ask('ill', { leaveTypeId: type.earned, startDate: past }))).toBe(
+			'Ask for Earned leave at least 7 days ahead.'
+		);
+		await startMonth(month);
 	});
 
 	it('counts working days, holds pending days against the balance and blocks overlaps', async () => {

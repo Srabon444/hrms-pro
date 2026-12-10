@@ -17,9 +17,13 @@ test('an admin sets provident fund, overtime, bonus and settlement pay rules', a
 	await page.getByLabel('Gratuity (days of basic per year of service)').fill('45');
 	await page.getByLabel('Years of service before gratuity').fill('3');
 	await page.getByLabel('Months before the employer provident fund vests').fill('36');
+	const absence = page.getByLabel('Cut pay for days marked absent or half day');
+	await expect(absence).not.toBeChecked();
+	await absence.check();
 	await page.getByRole('button', { name: 'Save payroll settings' }).click();
 	await expect(page.getByRole('status')).toHaveText('Payroll settings saved.');
 	await page.reload();
+	await expect(absence).toBeChecked();
 	await expect(page.getByLabel('Provident fund, employee (% of basic)')).toHaveValue('10.00');
 	await expect(page.getByLabel('Overtime rate (% of hourly basic, 0 = unpaid)')).toHaveValue('200.00');
 	await expect(page.getByLabel('Part-month pay is based on')).toHaveValue('working');

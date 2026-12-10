@@ -1,11 +1,13 @@
 <script lang="ts">
+	import { shownCell } from '#lib/money.ts';
+
 	type Section = {
 		key: string;
 		title: string;
-		columns: { key: string; label: string; numeric?: true }[];
+		columns: { key: string; label: string; numeric?: true; money?: true }[];
 		rows: { cells: Record<string, string | number | null> }[];
 	};
-	let { sections }: { sections: Section[] } = $props();
+	let { sections, currency }: { sections: Section[]; currency: string } = $props();
 </script>
 
 {#each sections as s (s.key)}
@@ -21,7 +23,9 @@
 				{#each s.rows as row, i (i)}
 					<tr class="border-t border-slate-200" data-testid={`row-${s.key}`}>
 						{#each s.columns as c (c.key)}
-							<td class={['py-2', c.numeric && 'text-right tabular-nums']}>{row.cells[c.key] ?? '—'}</td>
+							<td class={['py-2', c.numeric && 'text-right tabular-nums']}>
+								{shownCell(row.cells[c.key], c.money, currency) ?? '—'}
+							</td>
 						{/each}
 					</tr>
 				{:else}

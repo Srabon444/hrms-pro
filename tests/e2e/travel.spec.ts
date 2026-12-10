@@ -69,7 +69,7 @@ test('an employee asks for a trip with an advance, the manager and finance appro
 	await expect(status).toHaveText('Trip sent for approval.');
 	const mine = page.getByTestId('my-trip');
 	await expect(mine.getByTestId('trip-status')).toHaveText('Waiting for approval');
-	await expect(mine.getByTestId('trip-money')).toHaveText('Per diem ৳3000.00 × 4 = ৳12000.00');
+	await expect(mine.getByTestId('trip-money')).toHaveText('Per diem ৳3,000.00 × 4 = ৳12,000.00');
 	await fits(page);
 
 	await as('mgr', 'approvals');
@@ -86,7 +86,7 @@ test('an employee asks for a trip with an advance, the manager and finance appro
 	const claim = page.getByRole('region', { name: 'New claim' });
 	await claim.getByLabel('Title').fill('Mumbai costs');
 	await claim.getByLabel('Trip (optional)').selectOption({ label: 'Client workshop · 2027-03-01 to 2027-03-04' });
-	await expect(claim.getByLabel('Per diem guidance')).toContainText('per diem ৳3000.00 × 4 day(s) = ৳12000.00');
+	await expect(claim.getByLabel('Per diem guidance')).toContainText('per diem ৳3,000.00 × 4 day(s) = ৳12,000.00');
 	const item = claim.getByRole('group').first();
 	await item.getByLabel('Category').selectOption({ label: 'Taxi' });
 	await item.getByLabel('Date').fill('2026-01-05');
@@ -97,7 +97,7 @@ test('an employee asks for a trip with an advance, the manager and finance appro
 	await expect(page.getByTestId('my-expense')).toContainText('Mumbai costs (trip: Client workshop)');
 
 	await as('ana', 'travel');
-	await expect(mine).toContainText('advance ৳20000.00 (approved, deducted from salary)');
-	await expect(mine.getByTestId('trip-money')).toContainText('claimed ৳15000.00 · ৳5000.00 to pay back');
+	await expect(mine).toContainText('advance ৳20,000.00 (approved, deducted from salary)');
+	await expect(mine.getByTestId('trip-money')).toContainText('claimed ৳15,000.00 · ৳5,000.00 to pay back');
 	await fits(page);
 });

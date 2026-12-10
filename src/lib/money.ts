@@ -21,7 +21,19 @@ export type Currency = keyof typeof CURRENCIES;
 
 export const unit = (code: string) => CURRENCIES[code as Currency] || code;
 
-export const money = (poisha: number, code: string) => `${CURRENCIES[code as Currency] || `${code} `}${taka(poisha)}`;
+const LAKH_GROUPED = new Set(['BDT', 'INR', 'NPR', 'PKR']);
+const twoDecimals = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+const lakhs = new Intl.NumberFormat('en-IN', twoDecimals);
+const thousands = new Intl.NumberFormat('en-US', twoDecimals);
+
+export const grouped = (poisha: number, code: string) =>
+	(LAKH_GROUPED.has(code) ? lakhs : thousands).format(poisha / 100);
+
+export const money = (poisha: number, code: string) =>
+	`${CURRENCIES[code as Currency] || `${code} `}${grouped(poisha, code)}`;
+
+export const shownCell = (cell: string | number | null | undefined, isMoney: boolean | undefined, code: string) =>
+	isMoney && cell ? grouped(Math.round(Number(cell) * 100), code) : (cell ?? null);
 
 export const poishaOf = (amount: string) => {
 	const [whole, fraction = ''] = amount.split('.');

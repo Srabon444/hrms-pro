@@ -1074,9 +1074,9 @@ npm run cli -- licence-rebind --new-identity --confirm &lt;instance id from lice
 							admin ready" with the user ID. Running it again for an existing address makes that user a platform admin.
 						</p>
 						<p>
-							Sign in at <code>/login</code>. The home page then shows a Platform admin link next to Account security.
-							The platform page requires two-factor authentication: until the account has it, you are sent to the
-							Account security page to set up an authenticator app. Do that first.
+							Sign in at <code>/login</code>. The home page then shows a Platform admin link next to My account. The
+							platform page requires two-factor authentication: until the account has it, you are sent to the My account
+							page to set up an authenticator app. Do that first.
 						</p>
 						<p>
 							Install the licence before creating the first organisation, because a server with no valid licence refuses
@@ -1307,7 +1307,7 @@ mc mirror local/hrms ./hrms-files</code></pre>
 									<td>The signed-in user is not a platform admin.</td>
 									<td>
 										Create one with <code>create-platform-admin</code>. An account without two-factor is redirected to
-										the Account security page.
+										the My account page.
 									</td>
 								</tr>
 							</tbody>
@@ -1776,6 +1776,11 @@ npm run db:seed</code></pre>
 							<li>Days per year (blank means no limit).</li>
 							<li>Credited: yearly, monthly or none.</li>
 							<li>Carry forward up to (days), Longest stretch and Notice needed.</li>
+							<li>
+								"Can start up to (days ago)": how far back a request may start, for people who could not ask in time.
+								Zero means today or later. Sick leave starts at 30. Use this or Notice needed, not both. A request must
+								still fall in the current fiscal year.
+							</li>
 							<li>Who can take it: Everyone, female only or male only.</li>
 							<li>
 								Tick boxes: Paid, Pro-rata for joiners, Encashable, Half days allowed, Allowed during probation, "Count
@@ -2893,6 +2898,11 @@ npm run db:seed</code></pre>
 							</tbody>
 						</table>
 						<p>
+							The checkbox "Cut pay for days marked absent or half day" decides whether missed attendance costs pay. A
+							working day with no punch and no leave counts as absent, so leave it off until everyone records
+							attendance. With it off, only unpaid leave and late days cut pay. New organisations start with it off.
+						</p>
+						<p>
 							The checkbox "Attach the payslip PDF to the payslip email" is covered under
 							<a href="#pay-payslips">Payslips</a>.
 						</p>
@@ -2901,14 +2911,15 @@ npm run db:seed</code></pre>
 							Tax follows Bangladesh rules on a July to June fiscal year. Choose a tax year from the links at the top (a
 							year not yet confirmed shows "(not confirmed)"), or select "Set up tax year". Under "Tax rules for
 							{year}", fill Minimum tax, Salary exemption cap and "Exempt share of income (1 / n)". Then fill the bands
-							for each category: General; "Women, third gender and 65+"; "Persons with disability"; and "Gazetted
-							freedom fighters". Enter one band per line as a width in taka and a rate in percent. The last line is
-							"rest".
+							for each category: General; "Women and 65+"; "Third gender and persons with disability"; and "War-wounded
+							freedom fighters and July fighters". Enter one band per line as a width in taka and a rate in percent. The
+							last line is "rest".
 						</p>
 						<p>
 							Select "Save rules". This marks the year as not confirmed. Select "Confirm rules for {year}" when you are
-							sure. Payroll for a month cannot be approved while its tax year is unconfirmed. The message reads "Confirm
-							the {year} tax rules before approving payroll."
+							sure. For 2025-26 and 2026-27 the page also says whether the figures match Finance Act 2026, and "Use
+							Finance Act 2026 rules" fills them in for you to confirm. Payroll for a month cannot be approved while its
+							tax year is unconfirmed. The message reads "Confirm the {year} tax rules before approving payroll."
 						</p>
 						<p>
 							Under "Employee tax profiles for {year}", set each person's category, income from the previous employer,
@@ -2942,7 +2953,8 @@ npm run db:seed</code></pre>
 						<p>
 							"Waiting for approval" lists each change with the employee, the gross from the date, the lines, the reason
 							and any Documents. Add a note, then select "Approve salary of {name}" or "Reject salary of {name}".
-							Approval ends the earlier salary the day before and starts the new one.
+							Approval ends the earlier salary the day before and starts the new one. A change waiting for someone who
+							has since left stays in the list with a note, so it can still be decided.
 						</p>
 						<p>
 							Someone other than the proposer, and other than the employee, must decide. Otherwise the app answers
@@ -3016,7 +3028,8 @@ npm run db:seed</code></pre>
 						<ul>
 							<li>
 								<strong>Pay lines</strong>: each salary line is prorated by the part-month rule. Unpaid days become an
-								"Unpaid days" deduction. Late days divided by the policy number add more unpaid days.
+								"Unpaid days" deduction. Absent and half days count only when Payroll settings say so. Late days divided
+								by the policy number add more unpaid days.
 							</li>
 							<li>
 								<strong>Overtime</strong>: basic × approved minutes × overtime rate ÷ (monthly hours × 60). Approved
@@ -3248,7 +3261,14 @@ npm run db:seed</code></pre>
 						<p>
 							After you sign in, a person who belongs to one organisation goes straight to it. If you belong to several,
 							the page <strong>Choose an organisation</strong> lets you pick one. It also links to
-							<strong>Account security</strong>.
+							<strong>My account</strong>.
+						</p>
+
+						<h4>Your name</h4>
+						<p>
+							Open <strong>My account</strong> in the top bar, type your name and select <strong>Save name</strong>. In
+							an organisation where you have an employee record, people see the name on that record instead. Ask HR to
+							change it.
 						</p>
 
 						<h4>Two-factor authentication</h4>
@@ -3258,7 +3278,7 @@ npm run db:seed</code></pre>
 							Select <strong>Verify</strong> to finish.
 						</p>
 						<p>
-							To turn it on, open <strong>Security</strong> in the top bar (the page is Account → Security) and find
+							To turn it on, open <strong>My account</strong> in the top bar and find
 							<strong>Two-factor authentication</strong>.
 						</p>
 						<ol>
@@ -3492,8 +3512,9 @@ npm run db:seed</code></pre>
 							leave for the whole organisation. You cannot approve your own request.
 						</p>
 						<p>
-							The app refuses a request that breaks a rule of the leave type, such as too little notice, probation,
-							overlap, not enough balance or too many consecutive days. The message names the rule.
+							The app refuses a request that breaks a rule of the leave type, such as too little notice, a start date
+							too far back, probation, overlap, not enough balance or too many consecutive days. The message names the
+							rule.
 						</p>
 						<h4>Cancel a request</h4>
 						<p>

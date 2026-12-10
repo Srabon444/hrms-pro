@@ -262,6 +262,7 @@ export const tenantSettings = pgTable(
 		mealPayrollLagMonths: smallint().notNull().default(1),
 		latePolicyCount: smallint().notNull().default(0),
 		latePolicyPenalty: text().notNull().default('lop'),
+		absenceUnpaid: boolean().notNull().default(false),
 		require2faForSensitive: boolean().notNull().default(false),
 		allowSingleAdminApproval: boolean().notNull().default(false),
 		payslipEmailPdf: boolean().notNull().default(false),

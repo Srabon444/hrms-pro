@@ -47,7 +47,7 @@ test('payroll computes a month and a festival bonus that finance approves and pa
 	await expect(run.getByRole('heading')).toContainText('Waiting for approval');
 	await expect(run.getByRole('link', { name: 'Payroll register (CSV)' })).toBeVisible();
 	await expect(run.getByRole('link', { name: 'Bank salary sheet (CSV)' })).toHaveCount(0);
-	await expect(run.getByTestId('run-totals')).toContainText('1 payslip(s) · Gross ৳30000.00');
+	await expect(run.getByTestId('run-totals')).toContainText('1 payslip(s) · Gross ৳30,000.00');
 	await expect(run.getByTestId('payslip-row')).toContainText(/ana .* \(E2E-ANA\)/);
 	await expect(run.getByRole('button', { name: 'Approve payroll' })).toHaveCount(0);
 
@@ -107,7 +107,7 @@ test('payroll computes a month and a festival bonus that finance approves and pa
 	await page.getByRole('button', { name: 'Run payroll' }).click();
 	await expect(status(page)).toHaveText('Payroll computed. Review it and send it for approval.');
 	await expect(run.getByRole('heading')).toHaveText(`Eid-ul-Adha bonus for ${period} · Waiting for approval`);
-	await expect(run.getByTestId('run-totals')).toContainText('1 payslip(s) · Gross ৳30000.00 · Deductions ৳0.00');
+	await expect(run.getByTestId('run-totals')).toContainText('1 payslip(s) · Gross ৳30,000.00 · Deductions ৳0.00');
 	await as('fin', 'approvals');
 	await page.getByRole('link', { name: `Eid-ul-Adha bonus for ${period}` }).click();
 	await page.getByRole('button', { name: 'Approve payroll' }).click();
@@ -121,7 +121,7 @@ test('payroll computes a month and a festival bonus that finance approves and pa
 	await as('ana', 'payslips');
 	await expect(slip).toHaveCount(2);
 	const bonus = slip.filter({ hasText: 'Eid-ul-Adha bonus' });
-	await expect(bonus).toContainText(`${period} · Eid-ul-Adha bonus · Net ৳30000.00`);
+	await expect(bonus).toContainText(`${period} · Eid-ul-Adha bonus · Net ৳30,000.00`);
 	const bonusPdf = page.waitForEvent('download');
 	await bonus.getByRole('link', { name: `Download PDF of ${period} Eid-ul-Adha bonus` }).click();
 	expect((await bonusPdf).suggestedFilename()).toBe(`bonus-${period}.pdf`);
@@ -184,7 +184,7 @@ test('payroll settles a leaver with notice pay that finance approves and pays', 
 	await expect(run.getByRole('heading')).toHaveText(
 		new RegExp(`^Final settlement for ${period} · bob \\w+ · Waiting for approval$`)
 	);
-	await expect(run.getByTestId('payslip-row')).toContainText("Pay in lieu of 10 days' notice: ৳10000.00");
+	await expect(run.getByTestId('payslip-row')).toContainText("Pay in lieu of 10 days' notice: ৳10,000.00");
 	await expect(page.getByRole('navigation', { name: 'Payroll runs' })).toContainText(/Final settlement · bob \w+/);
 
 	await as('fin', 'approvals');

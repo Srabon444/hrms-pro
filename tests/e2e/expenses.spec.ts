@@ -26,7 +26,7 @@ test('an employee claims an expense with a receipt and finance pays it', async (
 	await claim.getByLabel('Title').fill('Client visit');
 	await claim.getByRole('button', { name: 'Add item' }).click();
 	const items = claim.getByRole('group');
-	await items.nth(0).getByLabel('Category').selectOption({ label: 'Travel (up to ৳1000.00)' });
+	await items.nth(0).getByLabel('Category').selectOption({ label: 'Travel (up to ৳1,000.00)' });
 	await items.nth(0).getByLabel('Date').fill('2026-01-05');
 	await items.nth(0).getByLabel('Description').fill('Taxi');
 	await items.nth(0).getByLabel('Amount (৳)').fill('650');
@@ -38,12 +38,12 @@ test('an employee claims an expense with a receipt and finance pays it', async (
 			mimeType: 'application/pdf',
 			buffer: Buffer.from('%PDF-1.7 taxi')
 		});
-	await items.nth(1).getByLabel('Category').selectOption({ label: 'Travel (up to ৳1000.00)' });
+	await items.nth(1).getByLabel('Category').selectOption({ label: 'Travel (up to ৳1,000.00)' });
 	await items.nth(1).getByLabel('Date').fill('2026-01-05');
 	await items.nth(1).getByLabel('Description').fill('Bus');
 	await items.nth(1).getByLabel('Amount (৳)').fill('400');
 	await claim.getByRole('button', { name: 'Send claim' }).click();
-	await expect(page.getByRole('alert')).toHaveText('Travel is limited to ৳1000.00 per claim.');
+	await expect(page.getByRole('alert')).toHaveText('Travel is limited to ৳1,000.00 per claim.');
 
 	await items.nth(1).getByLabel('Amount (৳)').fill('120.50');
 	await claim.getByRole('button', { name: 'Send claim' }).click();

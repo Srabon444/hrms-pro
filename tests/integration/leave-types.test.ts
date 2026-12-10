@@ -19,6 +19,7 @@ const form = (extra: Record<string, string> = {}) => ({
 	accrual: 'yearly',
 	carryCap: '0',
 	minNoticeDays: '3',
+	backdateDays: '0',
 	maxConsecutive: '',
 	gender: '',
 	paid: 'on',
@@ -57,6 +58,8 @@ describe('leave types', () => {
 			duringProbation: false
 		});
 		expect(by.maternity).toMatchObject({ quota: 112, gender: 'female', sandwich: true, halfDayAllowed: false });
+		expect(by.sick).toMatchObject({ backdateDays: 30, minNoticeDays: 0 });
+		expect(seeded.filter((t) => t.backdateDays).map((t) => t.code)).toEqual(['sick']);
 		expect(by.unpaid).toMatchObject({ paid: false, quota: null, accrual: 'none' });
 	});
 
@@ -72,10 +75,16 @@ describe('leave types', () => {
 			{ accrual: 'weekly' },
 			{ maxConsecutive: '0' },
 			{ minNoticeDays: '366' },
+			{ backdateDays: '366' },
+			{ backdateDays: '-1' },
+			{ backdateDays: '1.5' },
 			{ gender: 'other' },
 			{ name: ' ' }
 		])
 			expect(await code(createLeaveType(ctx(), { ...form({ name: 'Y', ...bad }), code: 'yy' }))).toBe('invalid');
+		expect(await code(createLeaveType(ctx(), { ...form({ name: 'Y', backdateDays: '5' }), code: 'yy' }))).toBe(
+			'notice_and_backdate'
+		);
 		const study = (await types()).find((t) => t.code === 'study')!;
 		expect(study).toMatchObject({
 			quota: 5,
@@ -99,6 +108,9 @@ describe('leave types', () => {
 			gender: 'female',
 			paid: true
 		});
+		expect(await code(updateLeaveType(ctx(), study.id, form({ backdateDays: '5' })))).toBe('notice_and_backdate');
+		expect(await code(updateLeaveType(ctx(), study.id, form({ minNoticeDays: '0', backdateDays: '5' })))).toBe('ok');
+		expect((await types()).find((t) => t.code === 'study')).toMatchObject({ minNoticeDays: 0, backdateDays: 5 });
 		expect(await code(updateLeaveType(ctx(), study.id, form({ name: 'Casual leave' })))).toBe('duplicate');
 		expect(await code(updateLeaveType({ tenantId: other.id, actor: 'user' }, study.id, form()))).toBe('not_found');
 		expect(await code(updateLeaveType(ctx(), 'nope', form()))).toBe('not_found');

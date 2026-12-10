@@ -95,6 +95,7 @@ export const payrollSettingsSchema = z.object({
 		.int('Enter a whole number of late days.')
 		.min(0, 'Late days per unpaid day must be 0 to 31.')
 		.max(31, 'Late days per unpaid day must be 0 to 31.'),
+	absenceUnpaid: checkbox,
 	mealPayrollLagMonths: z.coerce
 		.number()
 		.int('Enter a whole number of months.')

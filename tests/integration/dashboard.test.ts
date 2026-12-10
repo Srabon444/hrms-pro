@@ -235,14 +235,14 @@ describe('home dashboard', () => {
 			status: 'approved',
 			currency: null,
 			employees: 2,
-			gross: '৳120000.00',
-			net: '৳108000.00'
+			gross: '৳1,20,000.00',
+			net: '৳1,08,000.00'
 		});
 	});
 
 	it('shows finance the salary changes waiting for approval', async () => {
 		const d = await home('fin');
-		expect(d.approvals.items.map((i) => i.title)).toContain('Cy: ৳60000.00 from 2026-12-01');
+		expect(d.approvals.items.map((i) => i.title)).toContain('Cy: ৳60,000.00 from 2026-12-01');
 	});
 
 	it('shows each role only the charts its permissions allow', async () => {
@@ -270,7 +270,7 @@ describe('home dashboard', () => {
 		expect(leave.series.map((s) => s.data[casual])).toEqual([1, 0, 0, 10]);
 		const pay = (await home('pay')).charts.find((c) => c.id === 'payroll-months')!;
 		expect(pay.series[0].data.slice(-3)).toEqual([50000, 120000, null]);
-		expect(pay.summary).toBe('Gross pay ৳120000.00 in Oct 2026.');
+		expect(pay.summary).toBe('Gross pay ৳1,20,000.00 in Oct 2026.');
 	});
 
 	it('drops personal cards once the tenant takes those permissions away from employees', async () => {

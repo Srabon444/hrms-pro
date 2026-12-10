@@ -3,7 +3,15 @@ import { z } from 'zod';
 import { formFields } from '#lib/server/http/employee-form.ts';
 import { actionError } from '#lib/server/http/forms.ts';
 import { can, requireMember, requirePerm } from '#lib/server/rbac/access.ts';
-import { confirmTaxYear, saveTaxProfile, saveTaxYear, startTaxYear, taxBoard, taxCtx } from '#lib/server/tax.ts';
+import {
+	confirmTaxYear,
+	saveTaxProfile,
+	saveTaxYear,
+	startTaxYear,
+	taxBoard,
+	taxCtx,
+	useTaxLaw
+} from '#lib/server/tax.ts';
 import { withTenant } from '#lib/server/tenancy/index.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -35,6 +43,11 @@ export const actions: Actions = {
 		const m = requirePerm(locals, 'settings.manage');
 		const form = formFields(await request.formData());
 		return run(() => saveTaxYear(m, form), locals.requestId, 'Tax rules saved. Confirm them before payroll runs.');
+	},
+	law: async ({ request, locals }) => {
+		const m = requirePerm(locals, 'settings.manage');
+		const form = formFields(await request.formData());
+		return run(() => useTaxLaw(m, form), locals.requestId, 'Tax rules replaced. Confirm them before payroll runs.');
 	},
 	confirm: async ({ request, locals }) => {
 		const m = requirePerm(locals, 'settings.manage');

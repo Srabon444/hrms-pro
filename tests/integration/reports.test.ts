@@ -300,7 +300,7 @@ describe('sharing reports', () => {
 				(r) => r.name.split('-')[0]
 			);
 		expect(await names('hr')).toEqual(['boss']);
-		expect(await names('lead')).toEqual(['boss', 'dh', 'hr']);
+		expect(await names('lead')).toEqual(['Ed', 'boss', 'hr']);
 		expect(await names('dh')).toEqual(['boss', 'hr']);
 	});
 
