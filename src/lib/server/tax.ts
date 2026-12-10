@@ -1,12 +1,13 @@
 import { and, asc, desc, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
-import { poishaOf } from '../money';
+import { poishaOf, taka } from '../money';
 import {
 	DEFAULT_TAX_YEAR,
 	fiscalYearOf,
 	formatBands,
 	parseBands,
 	TAX_CATEGORIES,
+	TAX_LAW,
 	type Band,
 	type TaxCategory,
 	type TaxRule
@@ -17,6 +18,7 @@ import { tenantToday } from './lifecycle';
 import { advisoryLock, LOCK } from './locks';
 import { can, userCtx, type requireMember } from './rbac/access';
 import { inScope, resolveScope, scopeWhere } from './rbac/scope';
+import { tenantCurrency } from './settings';
 import { withTenant, type Tx } from './tenancy';
 
 type Member = ReturnType<typeof requireMember>;
@@ -130,6 +132,30 @@ export async function saveTaxYear(m: Member, form: Record<string, string>) {
 	});
 }
 
+const bandTexts = (bands: Record<TaxCategory, Band[]>) =>
+	Object.fromEntries(TAX_CATEGORIES.map((c) => [c, formatBands(bands[c])])) as Record<TaxCategory, string>;
+
+const followsLaw = (year: Omit<typeof DEFAULT_TAX_YEAR, 'bands'>, bands: Record<TaxCategory, string>) =>
+	(['minimumTax', 'exemptionCap', 'exemptionDivisor'] as const).every((k) => year[k] === DEFAULT_TAX_YEAR[k]) &&
+	TAX_CATEGORIES.every((c) => bands[c] === DEFAULT_TAX_YEAR.bands[c]);
+
+export async function useTaxLaw(m: Member, form: Record<string, string>) {
+	const { taxYearId } = yearSchema.pick({ taxYearId: true }).parse(form);
+	const covered = await withTenant(userCtx(m), async (tx) => {
+		const [year] = await tx.select({ fy: taxYears.fy }).from(taxYears).where(eq(taxYears.id, taxYearId));
+		if (!year) throw yearNotFound();
+		return TAX_LAW.years.includes(year.fy) && (await tenantCurrency(tx)) === TAX_LAW.currency;
+	});
+	if (!covered) throw new AppError('not_covered', `${TAX_LAW.name} rules do not cover that tax year.`, 400);
+	await saveTaxYear(m, {
+		taxYearId,
+		minimumTax: taka(DEFAULT_TAX_YEAR.minimumTax),
+		exemptionCap: taka(DEFAULT_TAX_YEAR.exemptionCap),
+		exemptionDivisor: String(DEFAULT_TAX_YEAR.exemptionDivisor),
+		...Object.fromEntries(TAX_CATEGORIES.map((c) => [`bands_${c}`, DEFAULT_TAX_YEAR.bands[c]]))
+	});
+}
+
 export async function confirmTaxYear(m: Member, form: Record<string, string>) {
 	const { taxYearId } = yearSchema.pick({ taxYearId: true }).parse(form);
 	await withTenant(userCtx(m), async (tx) => {
@@ -177,7 +203,8 @@ export async function taxBoard(tx: Tx, m: Member, fy?: string) {
 	const years = await tx.select().from(taxYears).orderBy(desc(taxYears.fy));
 	const current = fiscalYearOf(today);
 	const year = years.find((y) => y.fy === (fy ?? current)) ?? years[0];
-	const bands = year ? await loadBands(tx, year.id) : null;
+	const bands = year ? bandTexts(await loadBands(tx, year.id)) : null;
+	const covered = !!year && TAX_LAW.years.includes(year.fy) && (await tenantCurrency(tx)) === TAX_LAW.currency;
 	const canProfiles = can(m.access, 'payroll.run');
 	const people =
 		year && canProfiles
@@ -209,10 +236,8 @@ export async function taxBoard(tx: Tx, m: Member, fy?: string) {
 		canConfigure: can(m.access, 'settings.manage'),
 		canProfiles,
 		years: years.map((y) => ({ fy: y.fy, confirmed: !!y.confirmedAt })),
-		year: year && {
-			...year,
-			bands: Object.fromEntries(TAX_CATEGORIES.map((c) => [c, formatBands(bands![c])])) as Record<TaxCategory, string>
-		},
+		year: year && { ...year, bands: bands! },
+		law: covered ? { name: TAX_LAW.name, followed: followsLaw(year, bands!) } : null,
 		people
 	};
 }

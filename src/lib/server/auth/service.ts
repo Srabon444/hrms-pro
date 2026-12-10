@@ -22,7 +22,7 @@ import { hashPassword, passwordProblem, verifyPassword } from './password';
 import { createSession, deleteUserSessions, markReauth, refreshUserSessions, type SessionUser } from './session';
 import { checkLogin, loginFailed, loginSucceeded, releaseLogin, stepUpRequired } from './throttle';
 import { matchTotp, newTotpSecret, otpauthUri, base32Encode } from './totp';
-import { createUser, emailSchema, findUserByEmail } from './users';
+import { createUser, emailSchema, findUserByEmail, userNameSchema } from './users';
 import { revokeUserTokens } from '../public/tokens';
 
 const TOTP_CHALLENGE_MS = 5 * 60_000;
@@ -242,6 +242,13 @@ export async function confirmTotpEnrolment(userId: string, code: string): Promis
 	await (await redisReady()).del(rkey('totp-enrol', userId));
 	await refreshUserSessions(userId);
 	return codes.map((c) => `${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8, 12)}-${c.slice(12)}`);
+}
+
+export async function renameUser(userId: string, raw: string): Promise<string> {
+	const name = userNameSchema.parse(raw);
+	await authPool().db.update(users).set({ name }).where(eq(users.id, userId));
+	await refreshUserSessions(userId);
+	return name;
 }
 
 export async function matchesAccountPassword(userId: string, candidate: string): Promise<boolean> {

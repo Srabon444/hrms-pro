@@ -4,9 +4,9 @@ export type Band = { width: number | null; rateBp: number };
 
 export const TAX_CATEGORY_LABELS: Record<TaxCategory, string> = {
 	general: 'General',
-	female_senior: 'Women, third gender and 65+',
-	disabled: 'Persons with disability',
-	freedom_fighter: 'Gazetted freedom fighters'
+	female_senior: 'Women and 65+',
+	disabled: 'Third gender and persons with disability',
+	freedom_fighter: 'War-wounded freedom fighters and July fighters'
 };
 
 export const fiscalYearOf = (date: string) => {
@@ -66,16 +66,18 @@ export function parseBands(text: string): Band[] | string {
 export const formatBands = (bands: Band[]) =>
 	bands.map((b) => `${b.width === null ? 'rest' : b.width / 100} ${b.rateBp / 100}`).join('\n');
 
-const BANDS_ABOVE = '100000 5\n400000 10\n500000 15\n500000 20\n2000000 25\nrest 30';
+export const TAX_LAW = { name: 'Finance Act 2026', years: ['2025-26', '2026-27'], currency: 'BDT' };
+
+const BANDS_ABOVE = '300000 10\n400000 15\n500000 20\n2000000 25\nrest 30';
 
 export const DEFAULT_TAX_YEAR = {
 	minimumTax: 500_000,
-	exemptionCap: 45_000_000,
+	exemptionCap: 50_000_000,
 	exemptionDivisor: 3,
 	bands: {
-		general: `350000 0\n${BANDS_ABOVE}`,
-		female_senior: `400000 0\n${BANDS_ABOVE}`,
-		disabled: `475000 0\n${BANDS_ABOVE}`,
-		freedom_fighter: `500000 0\n${BANDS_ABOVE}`
+		general: `400000 0\n${BANDS_ABOVE}`,
+		female_senior: `450000 0\n${BANDS_ABOVE}`,
+		disabled: `525000 0\n${BANDS_ABOVE}`,
+		freedom_fighter: `550000 0\n${BANDS_ABOVE}`
 	} satisfies Record<TaxCategory, string>
 };

@@ -130,6 +130,16 @@
 		/>
 	</div>
 	<label class="flex items-start gap-2 text-sm text-slate-700">
+		<input type="checkbox" name="absenceUnpaid" checked={s.absenceUnpaid} class="mt-1" />
+		<span>
+			Cut pay for days marked absent or half day
+			<span class="block text-xs text-slate-500">
+				A working day with no punch and no leave counts as absent. Turn this on once everyone records attendance. When
+				it is off, only unpaid leave and late days cut pay.
+			</span>
+		</span>
+	</label>
+	<label class="flex items-start gap-2 text-sm text-slate-700">
 		<input type="checkbox" name="payslipEmailPdf" checked={s.payslipEmailPdf} class="mt-1" />
 		<span>
 			Attach the payslip PDF to the payslip email

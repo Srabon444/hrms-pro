@@ -204,6 +204,12 @@ describe('payroll runs', () => {
 		const runId = await startRun(who.po, { period: P });
 		expect(await code(startRun(who.po, { period: P }))).toBe('exists');
 
+		const uncut = await slipOf(runId, ids.ben);
+		expect(Object.keys(uncut.amounts)).toEqual(['BASIC']);
+		expect(uncut.unpaidDays).toBe(0);
+		await db((tx) => tx.update(tenantSettings).set({ absenceUnpaid: true }));
+		await recomputeRun(who.po, { runId });
+
 		const ana = await slipOf(runId, ids.ana);
 		expect(ana.amounts).toEqual({
 			BASIC: 3_000_000,
@@ -479,6 +485,7 @@ describe('payroll inputs', () => {
 			await tx.update(tenantSettings).set({
 				payrollProrationBasis: 'working',
 				latePolicyCount: 2,
+				absenceUnpaid: true,
 				mealPayrollLagMonths: 1,
 				overtimeRateBp: 20_000,
 				overtimeMonthlyHours: 200,
@@ -1128,7 +1135,7 @@ describe('final settlement', () => {
 		expect([una.paidDays, una.amounts, una.notes]).toEqual([
 			10,
 			{ BASIC: 333_333, PF: 33_333, PF_EMPLOYER: 33_333, PF_PAYOUT: 233_333 },
-			['Employer provident fund of 2333.33 is not vested.']
+			['Employer provident fund of ৳2,333.33 is not vested.']
 		]);
 		await leaves(ids.una, '2024-10-05');
 		await recomputeRun(who.po, { runId: unaRun });
@@ -1206,7 +1213,7 @@ describe('payroll exports', () => {
 		});
 		ids.amy = await hire('Amy', '2024-01-01');
 		ids.ben = await hire('Ben', '2024-01-01');
-		await pay(ids.amy, '2024-01-01', '50000');
+		await pay(ids.amy, '2024-01-01', '60000');
 		await pay(ids.ben, '2024-01-01', '20000');
 		await db(async (tx) => {
 			await tx.update(tenantSettings).set({ pfEmployeeRateBp: 1_000, pfEmployerRateBp: 500 });
@@ -1231,29 +1238,29 @@ describe('payroll exports', () => {
 
 		expect(await rows(who.po, runId, 'register')).toEqual([
 			['Code', 'Name', 'Paid days', 'Unpaid days', 'BASIC', 'Gross', 'PF', 'TAX', 'Deductions', 'Net', 'PF_EMPLOYER'],
-			[a, 'Amy', 31, 0, '50000.00', t(amy.gross), '5000.00', t(amy.tax), t(amy.deductions), t(amy.net), '2500.00'],
+			[a, 'Amy', 31, 0, '60000.00', t(amy.gross), '6000.00', t(amy.tax), t(amy.deductions), t(amy.net), '3000.00'],
 			[b, 'Ben', 31, 0, '20000.00', t(ben.gross), '2000.00', '0.00', t(ben.deductions), t(ben.net), '1000.00'],
 			[
 				'Total',
 				'',
 				'',
 				'',
-				'70000.00',
+				'80000.00',
 				t(amy.gross + ben.gross),
-				'7000.00',
+				'8000.00',
 				t(amy.tax),
 				t(amy.deductions + ben.deductions),
 				t(amy.net + ben.net),
-				'3500.00'
+				'4000.00'
 			]
 		]);
 		expect(amy.tax).toBeGreaterThan(0);
 		expect(ben.tax).toBe(0);
 		expect(await rows(who.po, runId, 'pf')).toEqual([
 			['Code', 'Name', 'Employee share', 'Employer share', 'Total'],
-			[a, 'Amy', '5000.00', '2500.00', '7500.00'],
+			[a, 'Amy', '6000.00', '3000.00', '9000.00'],
 			[b, 'Ben', '2000.00', '1000.00', '3000.00'],
-			['Total', '', '7000.00', '3500.00', '10500.00']
+			['Total', '', '8000.00', '4000.00', '12000.00']
 		]);
 		expect(await rows(who.fin, runId, 'tax')).toEqual([
 			['Code', 'Name', 'Taxable income', 'Tax deducted'],

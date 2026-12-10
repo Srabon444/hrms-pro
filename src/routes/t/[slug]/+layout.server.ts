@@ -1,7 +1,7 @@
 import { and, count, eq, isNull } from 'drizzle-orm';
 import { allowedSettingsPages, NAV } from '#lib/nav.ts';
 import { aiFeaturesOn } from '#lib/server/ai/settings.ts';
-import { notifications } from '#lib/server/db/schema/index.ts';
+import { employees, notifications } from '#lib/server/db/schema/index.ts';
 import { AppError } from '#lib/server/errors.ts';
 import { licenceRefused } from '#lib/server/licence-gate.ts';
 import { entitlement, licenceNotice, pathsOpen } from '#lib/server/licence.ts';
@@ -13,7 +13,7 @@ import type { LayoutServerLoad } from './$types';
 
 export const load: LayoutServerLoad = async ({ locals, url }) => {
 	const m = requireMember(locals);
-	const { unread, currency, modules, ai } = await withTenant(userCtx(m), async (tx) => ({
+	const { unread, currency, modules, ai, employeeName } = await withTenant(userCtx(m), async (tx) => ({
 		unread: (
 			await tx
 				.select({ unread: count() })
@@ -22,7 +22,11 @@ export const load: LayoutServerLoad = async ({ locals, url }) => {
 		)[0].unread,
 		currency: await tenantCurrency(tx),
 		modules: await modulesOn(tx),
-		ai: await aiFeaturesOn(tx, m)
+		ai: await aiFeaturesOn(tx, m),
+		employeeName: m.access.employeeId
+			? (await tx.select({ name: employees.fullName }).from(employees).where(eq(employees.id, m.access.employeeId)))[0]
+					?.name
+			: undefined
 	}));
 	const open = await pathsOpen(m.tenant.id, true);
 	const licence = await entitlement(m.tenant.id).then(
@@ -37,7 +41,7 @@ export const load: LayoutServerLoad = async ({ locals, url }) => {
 		},
 		tenant: { id: m.tenant.id, slug: m.tenant.slug, name: m.tenant.name },
 		membership: { status: locals.membership!.status },
-		user: { id: m.user.userId, name: m.user.name, email: m.user.email },
+		user: { id: m.user.userId, name: employeeName ?? m.user.name, email: m.user.email },
 		nav: NAV.filter(
 			(item) =>
 				open(item.href) &&

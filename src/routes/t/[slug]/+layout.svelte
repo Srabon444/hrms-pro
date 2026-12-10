@@ -95,7 +95,7 @@
 		>
 			<GlobalSearch bind:this={search} {root} userId={data.user.id} pages={searchPages} />
 			<span class="ml-auto hidden truncate text-sm text-slate-600 sm:inline">{data.user.name}</span>
-			<a href="/account/security" class="ml-auto text-sm text-brand-700 hover:underline sm:ml-0">Security</a>
+			<a href="/account/security" class="ml-auto text-sm text-brand-700 hover:underline sm:ml-0">My account</a>
 			<form method="POST" action="/logout" onsubmit={() => search?.forget()}>
 				<button
 					type="submit"

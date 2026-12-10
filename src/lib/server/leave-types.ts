@@ -9,7 +9,7 @@ type LeaveTypeInput = Omit<typeof leaveTypes.$inferInsert, 'id' | 'tenantId' | '
 
 export const DEFAULT_LEAVE_TYPES: LeaveTypeInput[] = [
 	{ code: 'casual', name: 'Casual leave', quota: 10 },
-	{ code: 'sick', name: 'Sick leave', quota: 14 },
+	{ code: 'sick', name: 'Sick leave', quota: 14, backdateDays: 30 },
 	{
 		code: 'earned',
 		name: 'Earned leave',
@@ -70,6 +70,11 @@ const typeSchema = z.object({
 		.int('Notice must be 0 to 365 days.')
 		.min(0, 'Notice must be 0 to 365 days.')
 		.max(365, 'Notice must be 0 to 365 days.'),
+	backdateDays: z.coerce
+		.number()
+		.int('Days back must be 0 to 365.')
+		.min(0, 'Days back must be 0 to 365.')
+		.max(365, 'Days back must be 0 to 365.'),
 	halfDayAllowed: checkbox,
 	gender: z.preprocess((v) => v || null, z.enum(LEAVE_GENDERS, { error: 'Choose who can take it.' }).nullable()),
 	duringProbation: checkbox,
@@ -84,6 +89,15 @@ const newTypeSchema = typeSchema.extend({
 		.regex(/^[a-z][a-z_]{1,29}$/, 'Use 2 to 30 lowercase letters or underscores for the code.')
 });
 
+const assertOneTiming = (t: { minNoticeDays: number; backdateDays: number }) => {
+	if (t.minNoticeDays && t.backdateDays)
+		throw new AppError(
+			'notice_and_backdate',
+			'Set notice or days back, not both. A leave that needs notice cannot start in the past.',
+			400
+		);
+};
+
 const duplicate = (err: unknown) => {
 	if (pgCode(err) === UNIQUE_VIOLATION)
 		throw new AppError('duplicate', 'A leave type with that code or name already exists.', 409);
@@ -94,6 +108,7 @@ export const listLeaveTypes = (tx: Tx) => tx.select().from(leaveTypes).orderBy(a
 
 export async function createLeaveType(ctx: TenantCtx, raw: Record<string, string>) {
 	const input = newTypeSchema.parse(raw);
+	assertOneTiming(input);
 	await withTenant(ctx, (tx) =>
 		tx
 			.insert(leaveTypes)
@@ -105,6 +120,7 @@ export async function createLeaveType(ctx: TenantCtx, raw: Record<string, string
 export async function updateLeaveType(ctx: TenantCtx, typeId: string, raw: Record<string, string>) {
 	const id = z.uuid().safeParse(typeId);
 	const input = typeSchema.parse(raw);
+	assertOneTiming(input);
 	await withTenant(ctx, async (tx) => {
 		const done = id.success
 			? await tx

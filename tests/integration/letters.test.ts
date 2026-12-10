@@ -247,10 +247,10 @@ describe('letters', () => {
 		expect(hidden.body).toContain(
 			'since 1 January 2026, and currently draws a monthly gross salary of {{salary.currency}} {{salary.gross}}.'
 		);
-		expect((await preview('pay', 'bo', 'Salary certificate')).body).toContain('salary of BDT 50000.00.');
-		expect((await preview('lead', 'bo', 'Salary certificate')).body).toContain('salary of BDT 50000.00.');
+		expect((await preview('pay', 'bo', 'Salary certificate')).body).toContain('salary of BDT 50,000.00.');
+		expect((await preview('lead', 'bo', 'Salary certificate')).body).toContain('salary of BDT 50,000.00.');
 		await withTenant(sys(), (tx) => tx.update(tenantSettings).set({ currency: 'USD' }));
-		expect((await preview('pay', 'bo', 'Salary certificate')).body).toContain('salary of USD 50000.00.');
+		expect((await preview('pay', 'bo', 'Salary certificate')).body).toContain('salary of USD 50,000.00.');
 		await withTenant(sys(), (tx) => tx.update(tenantSettings).set({ currency: 'BDT' }));
 		expect((await preview('pay', 'sa', 'Salary certificate')).body).toContain(
 			'salary of {{salary.currency}} {{salary.gross}}.'

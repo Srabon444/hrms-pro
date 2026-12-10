@@ -31,6 +31,13 @@ test('an admin confirms tax rules and payroll records a tax profile', async ({ p
 	await expect(page.getByRole('alert')).toBeVisible();
 
 	await page.reload();
+	if ((await page.getByRole('heading', { name: /^Tax rules for/ }).textContent())!.includes('2026-27')) {
+		await expect(page.getByTestId('tax-law')).toContainText('differ from Finance Act 2026');
+		await page.getByRole('button', { name: 'Use Finance Act 2026 rules' }).click();
+		await expect(page.getByRole('status')).toHaveText('Tax rules replaced. Confirm them before payroll runs.');
+		await expect(page.getByTestId('tax-law')).toHaveText('These figures match Finance Act 2026.');
+		await expect(rules.getByLabel('Minimum tax (৳)')).toHaveValue('5000.00');
+	}
 	await page.getByRole('button', { name: /^Confirm rules for / }).click();
 	await expect(page.getByRole('status')).toHaveText('Tax rules confirmed.');
 	await expect(page.getByTestId('tax-unconfirmed')).toHaveCount(0);

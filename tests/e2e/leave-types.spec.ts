@@ -17,6 +17,16 @@ test('HR tunes a seeded leave type and adds a new one', async ({ page, request }
 	await expect(casual.getByLabel(/Days per year/)).toHaveValue('12');
 	await expect(casual.getByLabel('Half days allowed')).not.toBeChecked();
 
+	const sick = page.getByRole('region', { name: 'Sick leave' });
+	await expect(sick.getByLabel('Can start up to (days ago)')).toHaveValue('30');
+	await sick.getByLabel('Can start up to (days ago)').fill('10');
+	await sick.getByRole('button', { name: 'Save Sick leave' }).click();
+	await expect(page.getByRole('status')).toHaveText('Leave types saved.');
+	await expect(sick.getByLabel('Can start up to (days ago)')).toHaveValue('10');
+	await sick.getByLabel('Notice needed (days)').fill('2');
+	await sick.getByRole('button', { name: 'Save Sick leave' }).click();
+	await expect(page.getByRole('alert')).toBeVisible();
+
 	const add = page.getByRole('region', { name: 'New leave type' });
 	await add.getByLabel('Code').fill('study');
 	await add.getByLabel('Name').fill('Study leave');

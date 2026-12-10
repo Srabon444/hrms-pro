@@ -159,12 +159,12 @@ describe('deciding', () => {
 	it('schedules whole-taka instalments from the first month and tells the employee', async () => {
 		const id = await ask('ana', { amount: '10000.50', startPeriod: addMonths(month, 1) });
 		const inbox = await withTenant(sys(), (tx) => loanApprovals(tx, who.fin.access));
-		expect(inbox.find((i) => i.id === id)).toMatchObject({ kind: 'Loan', title: 'Ana: ৳10000.50 over 3 month(s)' });
+		expect(inbox.find((i) => i.id === id)).toMatchObject({ kind: 'Loan', title: 'Ana: ৳10,000.50 over 3 month(s)' });
 		expect(await code(decide('ana', id))).toBe('not_found');
 		const mails = await decide('fin', id);
 		expect(mails[0].subject).toBe('Loan approved');
 		expect(mails[0].text).toContain(
-			`৳10000.50 was approved. Repayment of 3 instalment(s) starts with the ${addMonths(month, 1)} salary.`
+			`৳10,000.50 was approved. Repayment of 3 instalment(s) starts with the ${addMonths(month, 1)} salary.`
 		);
 		expect(await loanOf(id)).toMatchObject({ status: 'approved', decidedByUserId: who.fin.user.userId });
 		expect(await scheduleOf(id)).toEqual([

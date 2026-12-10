@@ -218,6 +218,23 @@ describe('salaries', () => {
 		expect(await salaries(ids.fin)).toEqual([]);
 	});
 
+	it('keeps a change open on the Salaries page after the employee leaves, so it can still be decided', async () => {
+		const temp = await hire('Lee Leaver');
+		const asked = await proposeSalary(who.po, offer(temp, '2026-01-01', '30000'));
+		await withTenant(sys(), (tx) =>
+			tx.update(employees).set({ status: 'exited', exitDate: '2026-03-01' }).where(eq(employees.id, temp))
+		);
+		const board = () => withTenant(salaryCtx(who.fin), (tx) => salaryBoard(tx, who.fin));
+		const inbox = async () =>
+			(await withTenant(salaryCtx(who.fin), (tx) => salaryApprovals(tx, who.fin.access))).map((a) => a.id);
+		expect(await inbox()).toEqual([asked]);
+		const open = await board();
+		expect(open.pending.map((c) => [c.id, c.name, c.left, c.canDecide])).toEqual([[asked, 'Lee Leaver', true, true]]);
+		expect(open.people.map((p) => p.name)).not.toContain('Lee Leaver');
+		expect(await decide('fin', asked, 'reject')).toBe('rejected');
+		expect([(await board()).pending, await inbox()]).toEqual([[], []]);
+	});
+
 	it('refuses salaries that start too early, for leavers, or without a basic', async () => {
 		expect(await code(proposeSalary(who.po, offer(ids.ben, '2026-03-01', '1')))).toBe('not_after');
 		expect(await code(proposeSalary(who.po, offer(ids.fin, '2025-12-31', '1')))).toBe('before_join');

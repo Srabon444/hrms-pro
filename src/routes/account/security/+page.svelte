@@ -7,11 +7,11 @@
 	let { data, form }: PageProps = $props();
 </script>
 
-<svelte:head><title>Account security · HRMS</title></svelte:head>
+<svelte:head><title>My account · HRMS</title></svelte:head>
 
 <main class="mx-auto max-w-lg space-y-8 px-4 py-12">
 	<div class="flex items-center">
-		<h1 class="page-title">Account security</h1>
+		<h1 class="page-title">My account</h1>
 		<a href="/" class="ml-auto text-sm text-brand-600 hover:underline">Back</a>
 	</div>
 	{#if data.required && !data.totpEnabled}
@@ -25,6 +25,18 @@
 			message="You signed in with a company account. Sign in with your password to change these settings."
 		/>
 	{/if}
+
+	<section class="space-y-4 panel" aria-label="Your name">
+		<h2 class="section-title">Your name</h2>
+		{#if form && 'renamed' in form}<Alert tone="info" message="Name saved." />{/if}
+		<form method="POST" action="?/name" class="space-y-3">
+			<Field label="Name" name="name" required maxlength={120} autocomplete="name" value={data.name} />
+			<p class="text-sm text-slate-600">
+				In an organisation where you have an employee record, people see the name on that record. Ask HR to change it.
+			</p>
+			<Button type="submit">Save name</Button>
+		</form>
+	</section>
 
 	{#if data.links.length}
 		<section class="space-y-4 panel" aria-label="Company sign-in">

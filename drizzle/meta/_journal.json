@@ -736,6 +736,13 @@
       "when": 1795968920510,
       "tag": "0104_licence_heartbeat",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1796905110587,
+      "tag": "0105_hr_fixes",
+      "breakpoints": true
     }
   ]
 }

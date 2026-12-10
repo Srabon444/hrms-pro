@@ -5,6 +5,7 @@ import { AppError } from '../errors';
 import { tenantToday, tenantWeeks } from '../lifecycle';
 import { can, userCtx, type Access, type requireMember } from '../rbac/access';
 import { resolveScope } from '../rbac/scope';
+import { tenantCurrency } from '../settings';
 import type { Tx } from '../tenancy';
 import { expenseReport, mealReport, payrollCostReport } from './money';
 import { headcountReport, recruitmentReport } from './people';
@@ -66,7 +67,8 @@ export async function runReport(tx: Tx, access: Access, id: string, raw: Record<
 	const def = reportDef(access, id);
 	const params = await reportParams(tx, raw, def.defaultPeriod);
 	const scope = await resolveScope(tx, access, def.permission);
-	return { id: def.id, title: def.title, params, sections: await def.build(tx, { scope, params, access }) };
+	const sections = await def.build(tx, { scope, params, access });
+	return { id: def.id, title: def.title, params, sections, currency: await tenantCurrency(tx) };
 }
 
 export const departmentOptions = (tx: Tx) =>

@@ -30,7 +30,7 @@ type Group = Amounts & { people: Set<string> };
 
 const amountColumns: Column[] = [
 	{ key: 'employees', label: 'Employees', numeric: true },
-	...AMOUNTS.map(([key, label]) => ({ key, label, numeric: true as const }))
+	...AMOUNTS.map(([key, label]) => amount(key, label))
 ];
 
 const newGroup = (): Group => ({ gross: 0, deductions: 0, tax: 0, net: 0, people: new Set() });
@@ -122,7 +122,7 @@ export const payrollCostReport: ReportDef = {
 					{ key: 'name', label: 'Name' },
 					{ key: 'code', label: 'Code' },
 					{ key: 'department', label: 'Department' },
-					...AMOUNTS.map(([key, label]) => ({ key, label, numeric: true as const }))
+					...AMOUNTS.map(([key, label]) => amount(key, label))
 				],
 				rows: [...byEmployee].map(([employeeId, g]): Row => ({
 					employeeId,

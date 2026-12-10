@@ -52,6 +52,21 @@
 				and confirmed. Figures copied or seeded here are a starting point, not advice.
 			</p>
 		{/if}
+		{#if b.law?.followed}
+			<p class="mt-1 text-sm text-slate-600" data-testid="tax-law">These figures match {b.law.name}.</p>
+		{:else if b.law}
+			<div class="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800" data-testid="tax-law">
+				<p>
+					These figures differ from {b.law.name}. Payroll takes income tax from them, so check them before you confirm.
+				</p>
+				{#if b.canConfigure}
+					<form method="POST" action="?/law" class="mt-2">
+						<input type="hidden" name="taxYearId" value={y.id} />
+						<Button type="submit" variant="secondary">Use {b.law.name} rules</Button>
+					</form>
+				{/if}
+			</div>
+		{/if}
 		<form method="POST" action="?/save" class="mt-4 grid gap-3 text-sm sm:grid-cols-3">
 			<input type="hidden" name="taxYearId" value={y.id} />
 			<label class="text-slate-700">

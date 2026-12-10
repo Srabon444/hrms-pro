@@ -65,7 +65,7 @@ test('a manager proposes a raise, payroll applies the review and finance approve
 
 	await as('po', 'payroll/reviews');
 	await page.getByRole('link', { name: 'Mid-year 2026' }).click();
-	await expect(page.getByTestId('proposal-row').filter({ hasText: 'ana' })).toContainText('৳33000.00');
+	await expect(page.getByTestId('proposal-row').filter({ hasText: 'ana' })).toContainText('৳33,000.00');
 	await page.getByRole('button', { name: 'Apply proposals' }).click();
 	await expect(status).toHaveText('1 salary change sent for approval.');
 	await expect(page.getByTestId('proposal-row').filter({ hasText: 'ana' }).getByTestId('proposal-status')).toHaveText(
@@ -77,5 +77,5 @@ test('a manager proposes a raise, payroll applies the review and finance approve
 	await expect(page.getByTestId('salary-change')).toContainText('Mid-year 2026: Strong year');
 	await page.getByRole('button', { name: /^Approve salary of ana/ }).click();
 	await expect(status).toHaveText('Salary change approved.');
-	await expect(page.getByTestId('salary-row').filter({ hasText: 'ana' })).toContainText('৳33000.00');
+	await expect(page.getByTestId('salary-row').filter({ hasText: 'ana' })).toContainText('৳33,000.00');
 });

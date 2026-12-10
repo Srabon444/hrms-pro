@@ -32,7 +32,7 @@ export const personColumns: Column[] = [
 
 export const departmentColumn: Column = { key: 'department', label: 'Department' };
 
-export const amount = (key: string, label: string): Column => ({ key, label, numeric: true });
+export const amount = (key: string, label: string): Column => ({ key, label, numeric: true, money: true });
 
 export const inTaka = (rows: Row[], keys: string[]): Row[] =>
 	rows.map((r) => ({

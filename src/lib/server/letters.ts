@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { taka } from '../money';
+import { grouped } from '../money';
 import { activeMemberships } from './approval-chain';
 import { auditEvent } from './audit';
 import {
@@ -188,6 +188,7 @@ async function placeholderValues(tx: Tx, m: Member, employeeId: string) {
 					.where(and(eq(employeeSalaries.employeeId, employeeId), isNull(employeeSalaries.effectiveTo)))
 			)
 		: [];
+	const currency = salary[0] ? await tenantCurrency(tx) : null;
 	const values: Record<string, string | null> = {
 		'company.name': m.tenant.name,
 		today: longDate(await tenantToday(tx)),
@@ -200,8 +201,8 @@ async function placeholderValues(tx: Tx, m: Member, employeeId: string) {
 		'employee.probation_end': longDate(e.probationEnd),
 		'employee.confirmation_date': longDate(e.confirmationDate),
 		'employee.exit_date': longDate(e.exitDate),
-		'salary.currency': salary[0] ? await tenantCurrency(tx) : null,
-		'salary.gross': salary[0] ? taka(salary[0].gross) : null
+		'salary.currency': currency,
+		'salary.gross': currency && grouped(salary[0].gross, currency)
 	};
 	return values;
 }

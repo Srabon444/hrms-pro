@@ -246,12 +246,13 @@ select
 	m.last_used_at,
 	u.id as user_id,
 	u.email,
-	u.name,
+	coalesce(e.full_name, u.name) as name,
 	u.last_login_at,
 	u.totp_enabled,
 	u.status as user_status
 from public.memberships m
 join public.users u on u.id = m.user_id
+left join public.employees e on e.id = m.employee_id and e.tenant_id = m.tenant_id
 where m.tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid;
 
 revoke all on public.tenant_users from public, hrms_auth;

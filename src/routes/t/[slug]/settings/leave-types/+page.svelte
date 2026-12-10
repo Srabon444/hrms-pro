@@ -13,6 +13,7 @@
 		proRata: true,
 		carryCap: 0,
 		minNoticeDays: 0,
+		backdateDays: 0,
 		halfDayAllowed: true,
 		duringProbation: true,
 		active: true
@@ -56,6 +57,10 @@
 	<label class="text-sm text-slate-700">
 		Notice needed (days)
 		<input name="minNoticeDays" type="number" min="0" max="365" required value={v.minNoticeDays ?? 0} class={input} />
+	</label>
+	<label class="text-sm text-slate-700">
+		Can start up to (days ago)
+		<input name="backdateDays" type="number" min="0" max="365" required value={v.backdateDays ?? 0} class={input} />
 	</label>
 	<label class="text-sm text-slate-700">
 		Who can take it

@@ -1,4 +1,4 @@
-import { taka } from './money';
+import { money } from './money';
 import { annualTax, type TaxRule } from './tax';
 
 export type LineKind = 'earning' | 'deduction' | 'employer';
@@ -34,6 +34,7 @@ export type Settle = {
 };
 
 export type PayInput = {
+	currency: string;
 	days: string[];
 	join: string;
 	exit: string | null;
@@ -160,7 +161,9 @@ export function computePay(input: PayInput): PayResult {
 			taxable: false,
 			amount: pfEmployer
 		});
-	const settled = settle ? settlementLines(basicOf(latest), pf, pfEmployer, settle) : { lines: [], notes: [] };
+	const settled = settle
+		? settlementLines(basicOf(latest), pf, pfEmployer, settle, input.currency)
+		: { lines: [], notes: [] };
 	lines.push(...settled.lines);
 
 	const taxable = lines.filter((l) => l.kind === 'earning' && l.taxable).reduce((sum, l) => sum + l.amount, 0) - lop;
@@ -189,7 +192,7 @@ export function computePay(input: PayInput): PayResult {
 		let sum = 0;
 		for (const item of items) {
 			if (item.amount > left) {
-				skipped.push(`${name(code)} of ${taka(item.amount)} does not fit in this month's pay.`);
+				skipped.push(`${name(code)} of ${money(item.amount, input.currency)} does not fit in this month's pay.`);
 				continue;
 			}
 			left -= item.amount;
@@ -217,7 +220,7 @@ export function computePay(input: PayInput): PayResult {
 	};
 }
 
-export function settlementLines(basic: number, pf: number, pfEmployer: number, s: Settle) {
+export function settlementLines(basic: number, pf: number, pfEmployer: number, s: Settle, currency: string) {
 	const day = basic / 30;
 	const lines: PayLine[] = [];
 	const notes: string[] = [];
@@ -244,7 +247,7 @@ export function settlementLines(basic: number, pf: number, pfEmployer: number, s
 	add('PF_PAYOUT', 'Provident fund payout (own)', 'earning', false, s.pfOwn + pf);
 	const employer = s.pfEmployer + pfEmployer;
 	if (s.pfVested) add('PF_EMPLOYER_PAYOUT', 'Provident fund payout (employer)', 'earning', false, employer);
-	else if (employer > 0) notes.push(`Employer provident fund of ${taka(employer)} is not vested.`);
+	else if (employer > 0) notes.push(`Employer provident fund of ${money(employer, currency)} is not vested.`);
 	add(
 		'NOTICE',
 		`Notice shortfall of ${s.noticeShortDays} days`,

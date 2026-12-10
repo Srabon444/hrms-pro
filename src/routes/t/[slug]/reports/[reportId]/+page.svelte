@@ -86,7 +86,7 @@
 		<button type="button" class="text-brand-700 underline" onclick={copy}>Copy as text</button>
 		<span role="status" class="text-slate-500">{copied}</span>
 	</div>
-	<ReportTables sections={r.sections} />
+	<ReportTables sections={r.sections} currency={data.currency} />
 
 	<details class="mt-8 max-w-3xl panel">
 		<summary class="cursor-pointer font-semibold text-slate-900">Share this report</summary>

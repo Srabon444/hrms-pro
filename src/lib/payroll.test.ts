@@ -32,6 +32,7 @@ const rule = {
 	minimumTax: 500_000
 };
 const base: PayInput = {
+	currency: 'BDT',
 	days,
 	join: '2020-01-01',
 	exit: null,
@@ -95,7 +96,7 @@ describe('computePay', () => {
 		expect([r.paidDays, r.unpaidDays, r.taxable, r.tax]).toEqual([15, 3.5, 1_974_359, 0]);
 		expect([r.gross, r.deductions, r.net, r.rounding]).toEqual([2_807_692, 933_333, 1_874_400, 41]);
 		expect(r.claimed).toEqual({ expenses: ['e1'], instalments: ['i1'], meals: [] });
-		expect(r.skipped).toEqual(["MEAL of 100000.00 does not fit in this month's pay."]);
+		expect(r.skipped).toEqual(["MEAL of ৳1,00,000.00 does not fit in this month's pay."]);
 	});
 
 	it('splits a month across two salaries', () => {
@@ -135,8 +136,8 @@ describe('computePay', () => {
 		expect(r.claimed).toEqual({ expenses: [], instalments: ['i1', 'i2'], meals: [] });
 		expect([amounts(r).LOAN, r.net]).toEqual([4_958_333, 0]);
 		expect(r.skipped).toEqual([
-			"LOAN of 0.01 does not fit in this month's pay.",
-			"MEAL of 0.01 does not fit in this month's pay."
+			"LOAN of ৳0.01 does not fit in this month's pay.",
+			"MEAL of ৳0.01 does not fit in this month's pay."
 		]);
 	});
 
@@ -304,7 +305,7 @@ describe('final settlement', () => {
 		r.lines.map((l) => [l.code, l.kind, l.taxable, l.amount]);
 
 	it('encashes leave and pays gratuity from the minimum years at a thirtieth of basic a day, and pays out both provident fund shares', () => {
-		const r = settlementLines(3_000_000, 30_000, 20_000, { ...settle, serviceYears: 5 });
+		const r = settlementLines(3_000_000, 30_000, 20_000, { ...settle, serviceYears: 5 }, 'BDT');
 		expect(lines(r)).toEqual([
 			['LEAVE_ENCASH', 'earning', true, 1_200_000],
 			['GRATUITY', 'earning', false, 15_000_000],
@@ -321,27 +322,39 @@ describe('final settlement', () => {
 	});
 
 	it('skips gratuity before the minimum years, keeps unvested employer fund back, and prices notice and assets', () => {
-		const paid = settlementLines(3_000_000, 0, 0, {
-			...settle,
-			leave: [],
-			serviceYears: 4,
-			noticePayDays: 10,
-			pfVested: false
-		});
+		const paid = settlementLines(
+			3_000_000,
+			0,
+			0,
+			{
+				...settle,
+				leave: [],
+				serviceYears: 4,
+				noticePayDays: 10,
+				pfVested: false
+			},
+			'BDT'
+		);
 		expect(lines(paid)).toEqual([
 			['NOTICE_PAY', 'earning', true, 1_000_000],
 			['PF_PAYOUT', 'earning', false, 600_000]
 		]);
-		expect(paid.notes).toEqual(['Employer provident fund of 6000.00 is not vested.']);
-		const short = settlementLines(3_000_000, 0, 0, {
-			...settle,
-			leave: [],
-			gratuityDays: 0,
-			pfOwn: 0,
-			pfEmployer: 0,
-			noticeShortDays: 5,
-			asset: 250_000
-		});
+		expect(paid.notes).toEqual(['Employer provident fund of ৳6,000.00 is not vested.']);
+		const short = settlementLines(
+			3_000_000,
+			0,
+			0,
+			{
+				...settle,
+				leave: [],
+				gratuityDays: 0,
+				pfOwn: 0,
+				pfEmployer: 0,
+				noticeShortDays: 5,
+				asset: 250_000
+			},
+			'BDT'
+		);
 		expect(lines(short)).toEqual([
 			['NOTICE', 'deduction', false, 500_000],
 			['ASSET', 'deduction', false, 250_000]

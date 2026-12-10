@@ -52,6 +52,36 @@ test('user turns on two-factor and must use it on the next sign-in', async ({ pa
 	await expect(page).toHaveURL(`/t/${f.tenant!.slug}`);
 });
 
+test('people change their own name, and colleagues see the name on the employee record', async ({ page, request }) => {
+	const f = await fixture(request, {
+		tenant: {},
+		users: [
+			{ key: 'own', roles: ['owner'] },
+			{ key: 'ana', roles: ['employee'], employee: true }
+		]
+	});
+	const t = `/t/${f.tenant!.slug}`;
+	const header = page.getByRole('banner');
+	await signIn(page, f.users.own.email);
+	await page.getByRole('link', { name: 'My account' }).click();
+	await page.getByRole('textbox', { name: 'Name' }).fill('Rafiq Islam');
+	await page.getByRole('button', { name: 'Save name' }).click();
+	await expect(page.getByRole('status')).toHaveText('Name saved.');
+	await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Rafiq Islam');
+	await page.goto(t);
+	await expect(header).toContainText('Rafiq Islam');
+
+	await page.context().clearCookies();
+	await signIn(page, f.users.ana.email);
+	await page.goto('/account/security');
+	await page.getByRole('textbox', { name: 'Name' }).fill('Nickname');
+	await page.getByRole('button', { name: 'Save name' }).click();
+	await expect(page.getByRole('status')).toHaveText('Name saved.');
+	await page.goto(t);
+	await expect(header).toContainText('ana');
+	await expect(header).not.toContainText('Nickname');
+});
+
 test('platform admin creates an organisation and the owner joins from the emailed invitation', async ({
 	page,
 	request

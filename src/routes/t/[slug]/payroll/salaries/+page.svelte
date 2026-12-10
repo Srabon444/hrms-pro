@@ -26,6 +26,11 @@
 			{#each b.pending as c (c.id)}
 				<li class="py-3" data-testid="salary-change">
 					<p class="text-slate-800">{c.name} · {money(c.gross, data.currency)} gross from {c.effectiveFrom}</p>
+					{#if c.left}
+						<p class="text-amber-700">
+							{c.name} has left. Approve only if the final settlement needs this salary, otherwise reject it.
+						</p>
+					{/if}
 					<p class="text-slate-500">{c.lines.join(', ')} · {c.reason}</p>
 					{#if c.canAttach || data.changeFiles[c.id]?.length}
 						<Attachments

@@ -236,19 +236,17 @@ export async function salaryBoard(tx: Tx, m: Member) {
 	const approveScope = await resolveScope(tx, m.access, 'salary.approve');
 	const updateScope = await resolveScope(tx, m.access, 'salary.update');
 	const lone = await singleAdmin(tx);
-	const pending = ids.length
-		? await tx
-				.select()
-				.from(salaryChanges)
-				.where(and(eq(salaryChanges.status, 'pending'), inArray(salaryChanges.employeeId, ids)))
-				.orderBy(asc(salaryChanges.createdAt))
-		: [];
+	const pending = await tx
+		.select({ change: salaryChanges, name: employees.fullName, status: employees.status })
+		.from(salaryChanges)
+		.innerJoin(employees, eq(employees.id, salaryChanges.employeeId))
+		.where(and(eq(salaryChanges.status, 'pending'), scopeWhere(scope, salaryChanges.employeeId)))
+		.orderBy(asc(salaryChanges.createdAt));
 	const currency = await tenantCurrency(tx);
 	const describe = (l: { componentId: string; amount: number }) =>
 		`${name.get(l.componentId)} ${money(l.amount, currency)}`;
 	const salaryOf = new Map(salaries.map((x) => [x.employeeId, x]));
 	const linesOf = Map.groupBy(lines, (l) => l.salaryId);
-	const nameOf = new Map(people.map((p) => [p.id, p.name]));
 	return {
 		today: await tenantToday(tx),
 		components: components.filter(inSalary),
@@ -268,9 +266,10 @@ export async function salaryBoard(tx: Tx, m: Member) {
 					: null
 			};
 		}),
-		pending: pending.map((c) => ({
+		pending: pending.map(({ change: c, name, status }) => ({
 			id: c.id,
-			name: nameOf.get(c.employeeId)!,
+			name,
+			left: status === 'exited',
 			effectiveFrom: c.effectiveFrom,
 			reason: c.reason,
 			gross: c.gross,

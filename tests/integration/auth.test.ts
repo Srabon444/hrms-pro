@@ -7,6 +7,7 @@ import {
 	confirmTotpEnrolment,
 	login,
 	registerFromInvitation,
+	renameUser,
 	requestPasswordReset,
 	resetPassword,
 	verifyChallenge,
@@ -48,6 +49,17 @@ const challenge = (r: unknown) => {
 };
 
 describe('password sign-in and sessions', () => {
+	it('lets people rename their account and shows the new name in open sessions', async () => {
+		const u = await newUser();
+		const s = session(await login({ email: u.email, password: PW, meta: meta() }));
+		expect((await validateSession(s.token))?.name).toBe('Test User');
+		expect(await renameUser(u.id, '  Rafiq Islam ')).toBe('Rafiq Islam');
+		expect((await validateSession(s.token))?.name).toBe('Rafiq Islam');
+		for (const bad of ['', '   ', 'x'.repeat(121), 'Line\nbreak'])
+			await expect(renameUser(u.id, bad)).rejects.toThrow();
+		expect((await validateSession(s.token))?.name).toBe('Rafiq Islam');
+	});
+
 	it('issues a session for the right password and rejects wrong or unknown accounts alike', async () => {
 		const u = await newUser();
 		expect(await login({ email: u.email, password: 'wrong password here', meta: meta() })).toEqual({ kind: 'invalid' });

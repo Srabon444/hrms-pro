@@ -138,7 +138,9 @@ test('a candidate is interviewed, offered and hired into an onboarding employee 
 	await offer.getByLabel('Join date').fill('2030-02-01');
 	await offer.getByRole('button', { name: 'Record offer' }).click();
 	await expect(page.getByRole('status')).toHaveText('Offer recorded.');
-	await expect(page.getByTestId('offer')).toContainText('৳90000.00 a month · joins 2030-02-01 · Waiting for an answer');
+	await expect(page.getByTestId('offer')).toContainText(
+		'৳90,000.00 a month · joins 2030-02-01 · Waiting for an answer'
+	);
 	await page.getByRole('button', { name: 'Mark accepted' }).click();
 	await expect(page.getByTestId('offer')).toContainText('Accepted');
 	const letter = page.getByTestId('offer').getByRole('group', { name: 'Offer letter' });
