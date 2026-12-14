@@ -12,7 +12,7 @@
   <img alt="SvelteKit 3" src="https://img.shields.io/badge/SvelteKit-3-FF3E00?style=flat-square&logo=svelte&logoColor=white">
   <img alt="PostgreSQL RLS" src="https://img.shields.io/badge/PostgreSQL-RLS-4169E1?style=flat-square&logo=postgresql&logoColor=white">
   <img alt="TypeScript 6" src="https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white">
-  <img alt="Node >=24" src="https://img.shields.io/badge/Node-%3E%3D24-339933?style=flat-square&logo=nodedotjs&logoColor=white">
+  <img alt="Node &gt;=24" src="https://img.shields.io/badge/Node-%3E%3D24-339933?style=flat-square&logo=nodedotjs&logoColor=white">
   <a href="LICENSE"><img alt="license proprietary" src="https://img.shields.io/badge/license-proprietary-262078?style=flat-square"></a>
 </p>
 
